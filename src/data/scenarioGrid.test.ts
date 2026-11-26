@@ -3,12 +3,12 @@ import type { Catalog } from "./catalog";
 import { scenarioGrid } from "./scenarioGrid";
 
 const scn = (ssp: string, period: string, years: string) => ({
-  label: `${ssp} ${period}`, ssp, ssp_label: ssp.toUpperCase(), period, period_label: `P-${period}`, years, store: null,
+  label: `${ssp} ${period}`, ssp, ssp_label: ssp.toUpperCase(), period, period_label: `P-${period}`, years, stores: {},
 });
 
 const catalog = {
   scenarios: {
-    historical: { label: "Historical", years: "2005–2014", store: "v1/historical.zarr" },
+    historical: { label: "Historical", years: "2005–2014", stores: { uncoupled: "v2/uncoupled/historical.zarr" } },
     a_mid: scn("a", "mid", "2045–2054"),
     a_late: scn("a", "late", "2085–2094"),
     b_mid: scn("b", "mid", "2045–2054"),

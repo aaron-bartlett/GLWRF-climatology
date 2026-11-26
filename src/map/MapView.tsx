@@ -38,9 +38,10 @@ interface Props {
   probe: boolean; // probe mode: a click pins a point (one per map, shared by both maps)
   pin: Pin | null;
   onPin: (pin: Pin | null) => void;
+  signed: boolean; // values are differences: show a leading "+"
 }
 
-export default function MapView({ id, bounds, imageUrl, loading, opacity, labels, outlines, slice, variable, probe, pin, onPin }: Props) {
+export default function MapView({ id, bounds, imageUrl, loading, opacity, labels, outlines, slice, variable, probe, pin, onPin, signed }: Props) {
   const { west: w, south: s, east: e, north: n } = bounds;
   const mapRef = useRef<MapRef>(null);
   const [beforeId, setBeforeId] = useState<string>();
@@ -144,12 +145,13 @@ export default function MapView({ id, bounds, imageUrl, loading, opacity, labels
               <HoverReadout
                 readout={{ x: PIN_RADIUS, y: PIN_RADIUS, value: valueAt(pin.lng, pin.lat), lon: pin.lng, lat: pin.lat }}
                 variable={variable}
+                signed={signed}
               />
             )}
           </div>
         </Marker>
       )}
-      {readout && !overPin && <HoverReadout readout={readout} variable={variable} />}
+      {readout && !overPin && <HoverReadout readout={readout} variable={variable} signed={signed} />}
     </Map>
   );
 }

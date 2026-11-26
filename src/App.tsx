@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchCatalog, type Catalog } from "./data/catalog";
+import { fetchCatalog, storeFor, type Catalog, type Variable } from "./data/catalog";
 import { readSlice, type Slice } from "./data/zarrClient";
 import { sliceToImageUrl } from "./map/dataOverlay";
 import { localRange } from "./map/range";
+import { difference, symmetricRange } from "./map/difference";
+import { figureSpec, renderFigure } from "./export/figure";
 import MapView, { type Pin } from "./map/MapView";
 import MapSync from "./map/MapSync";
 import Caption from "./components/Caption";
@@ -10,18 +12,22 @@ import { MapProvider } from "react-map-gl/maplibre";
 import MapToolbar from "./components/MapToolbar";
 import MapNav from "./components/MapNav";
 import Controls from "./components/Controls";
-import ScenarioBar from "./components/ScenarioBar";
+import ComparePicker from "./components/ComparePicker";
 import Disclaimer from "./components/Disclaimer";
-import { parseSelection, serializeSelection, type Selection } from "./state/urlState";
+import ModeTabs from "./components/ModeTabs";
+import { distinctB, parseSelection, serializeSelection, type Mode, type Selection } from "./state/urlState";
 import "./index.css";
 
 interface View {
-  var: string;
-  range: [number, number]; // effective colormap range (catalog or local)
-  panes: { url: string; slice: Slice }[]; // left (and right) map
+  key: string; // variable and mode the view was built for
+  range: [number, number]; // effective colormap range (catalog or local; symmetric for a difference)
+  sources: Slice[]; // A (and B) as loaded, for the export
+  panes: { url: string; slice: Slice }[]; // left (and right) map; in the Diffs Viewer one pane holding B − A
 }
 
-const icon = { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": true } as const;
+/** What the map and colorbar draw: the variable itself, or its B − A difference (diverging colormap, symmetric range). */
+const displayed = (v: Variable, diff: boolean): Variable =>
+  diff ? { ...v, colormap: v.diff_colormap!, range: v.diff_range! } : v;
 
 export default function App() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -55,15 +61,21 @@ export default function App() {
     if (!catalog || !sel) return;
     const id = ++requestId.current;
     const variable = catalog.variables[sel.var];
-    const scenarios = sel.scn2 ? [sel.scn, sel.scn2] : [sel.scn];
+    const diff = sel.mode === "diff";
+    const display = displayed(variable, diff);
+    const stores = [storeFor(catalog, sel.cpl, sel.scn)!];
+    if (sel.mode !== "single") stores.push(storeFor(catalog, sel.cpl2, sel.scn2)!);
     setLoading(true);
     setError(null);
-    Promise.all(scenarios.map((s) => readSlice(catalog.scenarios[s].store!, sel.var, variable.month ? sel.m : null)))
-      .then(async (slices) => {
+    Promise.all(stores.map((s) => readSlice(s, sel.var, variable.month ? sel.m : null)))
+      .then(async (sources) => {
+        const shown = diff ? [{ ...sources[0], values: difference(sources[0].values, sources[1].values) }] : sources;
+        const values = shown.map((s) => s.values);
         // A local range pools both maps so they share one colorbar.
-        const range = (sel.local && !variable.categories && localRange(slices.map((s) => s.values))) || variable.range;
-        const urls = await Promise.all(slices.map((s) => sliceToImageUrl(s, variable, range)));
-        return { var: sel.var, range, panes: slices.map((slice, i) => ({ slice, url: urls[i] })) };
+        const local = sel.local && !variable.categories && (diff ? symmetricRange(values) : localRange(values));
+        const range = local || display.range;
+        const urls = await Promise.all(shown.map((s) => sliceToImageUrl(s, display, range)));
+        return { key: `${sel.var}/${sel.mode}`, range, sources, panes: shown.map((slice, i) => ({ slice, url: urls[i] })) };
       })
       .then(
         (next) => {
@@ -89,17 +101,36 @@ export default function App() {
     );
   }
 
-  const variable = catalog.variables[sel.var];
-  const split = sel.scn2 !== null;
-  const panes = split ? [sel.scn, sel.scn2!] : [sel.scn];
-  const openSplit = () => {
-    const other = Object.keys(catalog.scenarios).find((k) => k !== sel.scn && catalog.scenarios[k].store);
-    if (other) setSel({ ...sel, scn2: other });
+  const variable = displayed(catalog.variables[sel.var], sel.mode === "diff");
+  const split = sel.mode === "split";
+  const compare = sel.mode !== "single";
+  const panes = split ? ["main", "compare"] as const : ["main"] as const;
+  const picker = (side: "A" | "B") => (
+    <ComparePicker
+      catalog={catalog}
+      side={side}
+      cpl={side === "A" ? sel.cpl : sel.cpl2}
+      scn={side === "A" ? sel.scn : sel.scn2}
+      onChange={({ cpl, scn }) => setSel(side === "A" ? { ...sel, cpl, scn } : { ...sel, cpl2: cpl, scn2: scn })}
+    />
+  );
+  const setMode = (mode: Mode) => setSel({ ...sel, mode, ...(mode === "single" ? {} : distinctB(catalog, sel)) });
+  const current = view?.key === `${sel.var}/${sel.mode}` ? view : null;
+  const exportPng = async () => {
+    const spec = figureSpec(catalog, sel, current!.sources, outlines);
+    const url = URL.createObjectURL(await renderFigure(spec));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = spec.filename;
+    a.click();
+    URL.revokeObjectURL(url);
   };
   const toolbar = (
     <MapToolbar
       variable={variable}
-      range={view?.var === sel.var ? view.range : variable.range}
+      range={current ? current.range : variable.range}
+      onExport={exportPng}
+      exportDisabled={!current || loading || !!error}
       local={sel.local}
       onLocal={(local) => setSel({ ...sel, local })}
       opacity={opacity}
@@ -112,17 +143,17 @@ export default function App() {
   );
 
   return (
-    <div className={`app${split ? " is-split" : ""}`}>
+    <div className={`app${compare ? " is-compare" : ""}`}>
       <aside className="panel">
         <h1 className="nameplate">GL-WRF Climatology Explorer</h1>
+        <ModeTabs mode={sel.mode} onChange={setMode} diffDisabled={!!variable.categories} />
         <Caption catalog={catalog} sel={sel} error={error} />
-        <Controls catalog={catalog} sel={sel} onChange={setSel} split={split} />
+        <Controls catalog={catalog} sel={sel} onChange={setSel} compare={compare} />
       </aside>
       <MapProvider>
-        <main className={`map${split ? " is-split" : ""}`} aria-label="Map">
+        <main id="map" className={`map${split ? " is-split" : ""}`} aria-label="Map">
           {split && <div className="map-strip">{toolbar}</div>}
-          {panes.map((scn, i) => {
-            const id = i ? "compare" : "main";
+          {panes.map((id, i) => {
             return (
               <section key={id} className="map-pane" aria-label={split ? (i ? "Right map" : "Left map") : undefined}>
                 <MapView
@@ -138,40 +169,18 @@ export default function App() {
                   probe={probe}
                   pin={pin}
                   onPin={setPin}
+                  signed={sel.mode === "diff"}
                 />
                 <div className="map-top">
                   <MapNav mapId={id} bounds={catalog.bounds} probe={probe} onProbe={setProbe} />
                   {!split && toolbar}
-                  {!split && (
-                    <button
-                      type="button"
-                      className="nav-button split-button"
-                      aria-label="Compare scenarios side by side"
-                      title="Compare scenarios side by side"
-                      onClick={openSplit}
-                    >
-                      <svg {...icon}><rect x="2.5" y="3.5" width="11" height="9" rx="1" /><path d="M8 3.5v9" /></svg>
-                    </button>
-                  )}
-                  {i === 1 && (
-                    <button
-                      type="button"
-                      className="nav-button split-button"
-                      aria-label="Close side-by-side view"
-                      title="Close side-by-side view"
-                      onClick={() => setSel({ ...sel, scn2: null })}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" /></svg>
-                    </button>
-                  )}
                 </div>
-                {split && (
-                  <ScenarioBar
-                    catalog={catalog}
-                    value={scn}
-                    label={i ? "Right map scenario" : "Left map scenario"}
-                    onChange={(s) => setSel(i ? { ...sel, scn2: s } : { ...sel, scn: s })}
-                  />
+                {split && picker(i ? "B" : "A")}
+                {sel.mode === "diff" && (
+                  <div className="diff-pickers">
+                    {picker("A")}
+                    {picker("B")}
+                  </div>
                 )}
               </section>
             );

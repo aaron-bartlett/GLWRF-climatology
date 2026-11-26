@@ -1,35 +1,63 @@
-import type { Catalog } from "../data/catalog";
+import { resolve, storeFor, type Catalog } from "../data/catalog";
+
+export type Mode = "single" | "split" | "diff";
+const MODES: Mode[] = ["single", "split", "diff"];
 
 export interface Selection {
+  mode: Mode; // Single Viewer, Side by Side, or Difference Viewer (B − A)
   var: string;
-  scn: string;
-  scn2: string | null; // right-hand scenario in the side-by-side view; null = single map
   m: number; // 0-based month; kept while a month-less variable is shown so it can be restored
   local: boolean; // colormap range from the field(s) on screen instead of the catalog range
+  cpl: string; // A: the single map, or the left map / subtrahend in the compare modes
+  scn: string;
+  cpl2: string; // B: the right map / minuend; always set, used only in the compare modes
+  scn2: string;
 }
 
-/** Read ?var&scn&scn2&m&cmap, falling back to catalog defaults for anything unknown or unavailable. */
+/** A B that isn't A: keeps (cpl2, scn2) if it differs, else the first other scenario with data under cpl2. */
+export function distinctB(catalog: Catalog, sel: Selection): Pick<Selection, "cpl2" | "scn2"> {
+  if (sel.cpl2 !== sel.cpl || sel.scn2 !== sel.scn) return { cpl2: sel.cpl2, scn2: sel.scn2 };
+  const other = Object.keys(catalog.scenarios).find((k) => k !== sel.scn && storeFor(catalog, sel.cpl2, k));
+  return { cpl2: sel.cpl2, scn2: other ?? sel.scn2 };
+}
+
+/** Read ?mode&var&m&cmap&cpl&scn&cpl2&scn2, falling back to catalog defaults for anything unknown or unavailable. */
 export function parseSelection(search: string, catalog: Catalog): Selection {
   const q = new URLSearchParams(search);
   const d = catalog.defaults;
   const v = q.get("var") ?? "";
-  const s = q.get("scn") ?? "";
-  const s2 = q.get("scn2") ?? "";
   const m = Number(q.get("m"));
-  return {
-    var: v in catalog.variables ? v : d.var,
-    scn: catalog.scenarios[s]?.store ? s : d.scn,
-    scn2: catalog.scenarios[s2]?.store ? s2 : null,
+  const variable = v in catalog.variables ? v : d.var;
+  let mode: Mode = MODES.includes(q.get("mode") as Mode) ? (q.get("mode") as Mode) : q.has("scn2") ? "split" : "single";
+  if (mode === "diff" && catalog.variables[variable].categories) mode = "single";
+  const a = resolve(catalog, q.get("cpl") ?? d.cpl, q.get("scn") ?? "");
+  const b = resolve(catalog, q.get("cpl2") ?? a.cpl, q.get("scn2") ?? "");
+  const sel: Selection = {
+    mode,
+    var: variable,
     m: q.has("m") && Number.isInteger(m) && m >= 0 && m < catalog.months.length ? m : d.m,
     local: q.get("cmap") === "local",
+    cpl: a.cpl,
+    scn: a.scn,
+    cpl2: b.cpl,
+    scn2: b.scn,
   };
+  return { ...sel, ...distinctB(catalog, sel) };
 }
 
-/** Query string for a selection; `m` only when the variable has a month dimension, `scn2` and `cmap` only when set. */
+/** Query string for a selection: `m` only for monthly variables, `cpl` only when not the default coupling, and
+ *  `mode`/`cpl2`/`scn2` only in the compare modes. */
 export function serializeSelection(sel: Selection, catalog: Catalog): string {
   const variable = catalog.variables[sel.var];
-  const q = new URLSearchParams({ var: sel.var, scn: sel.scn });
-  if (sel.scn2) q.set("scn2", sel.scn2);
+  const q = new URLSearchParams();
+  if (sel.mode !== "single") q.set("mode", sel.mode);
+  q.set("var", sel.var);
+  if (sel.cpl !== catalog.defaults.cpl) q.set("cpl", sel.cpl);
+  q.set("scn", sel.scn);
+  if (sel.mode !== "single") {
+    q.set("cpl2", sel.cpl2);
+    q.set("scn2", sel.scn2);
+  }
   if (variable?.month) q.set("m", String(sel.m));
   if (sel.local && !variable?.categories) q.set("cmap", "local");
   return `?${q}`;

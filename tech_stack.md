@@ -69,11 +69,11 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
 ### 2.2 Scripts (in `preprocess/`)
 | Script | Responsibility |
 |---|---|
-| `build_stores.py` | Read the statistics NetCDF files, merge them per scenario, regrid, encode, and write one Zarr store per scenario to `preprocess/out/` |
+| `build_stores.py` | Read the statistics NetCDF files, merge them per (coupling method, scenario), regrid, encode, and write one Zarr store per pair to `preprocess/out/<version>/<coupling>/<scenario>.zarr` |
 | `build_catalog.py` | (For now `build_stores.py` also writes `catalog.json`; split it out when it grows.) Generate `catalog.json` (scenarios, variables, units, colormaps, value ranges, store paths, month labels) |
 | `tests/` (pytest) | Reopen the written Zarr, decode it, and compare against source NetCDF values within quantization tolerance. Replaces the planned `validate.py`. |
 | `upload.sh` | `rclone sync` the output directory to R2, with correct `Cache-Control` headers |
-| `VARIABLES` / `SCENARIOS` in `build_stores.py` | Declarative tables of scenarios and variables (from `data/variables.md`): source file, label, units, unit conversion, colormap. Adding a variable is one table entry. (Kept in Python rather than `config.yaml` to avoid a YAML dependency.) |
+| `VARIABLES` / `SCENARIOS` / `COUPLINGS` in `build_stores.py` | Declarative tables of variables, scenarios and lake coupling methods (each coupling lists the scenarios it has source files for) (from `data/variables.md`): source file, label, units, unit conversion, colormap. Adding a variable is one table entry. (Kept in Python rather than `config.yaml` to avoid a YAML dependency.) |
 
 ### 2.3 Processing steps (in order)
 1. **Read and clean the statistics files.** See `data/variables.md` for the file-to-variable mapping and quirks.
@@ -81,16 +81,19 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
    - Crop `BORDER` = 7 cells from every edge (to 131×160) before regridding. The WRF lateral boundary zone holds erroneous values that also stretched the display ranges.
    - Dimension names differ between files (`south_north`/`west_east` vs `lat`/`lon`). Rename them to common names, and transpose `month` (the last dim in the source) to come first.
    - Keep only the variables listed in `data/variables.md`. Convert units to display units (K → °C for T2), and cast to float64 so int16 encoding rounds exactly.
-2. **Group by scenario.** Each of the 5 scenarios becomes one store (see 3.1), merging its snowfall, precipitation, monthly-mean and lake-surface files:
-   | Scenario key | Source files | Years |
+2. **Group by coupling method and scenario.** Each (coupling, scenario) pair with source files becomes one store (see 3.1), merging its snowfall, precipitation, monthly-mean and lake-surface files. Six stores exist today:
+   | Store | Source files | Years |
    |---|---|---|
-   | `historical` | `*_historical_2005-2015.nc` | 2005–2014 |
-   | `ssp245_mid` | `*_ssp245_2045-2055.nc` | 2045–2054 |
-   | `ssp245_late` | `*_ssp245_2085-2095.nc` | 2085–2094 |
-   | `ssp585_mid` | `*_ssp585_2045-2055.nc` | 2045–2054 |
-   | `ssp585_late` | `*_ssp585_2085-2095.nc` | 2085–2094 |
+   | `uncoupled/historical` | `*_historical_2005-2015.nc` | 2005–2014 |
+   | `uncoupled/ssp245_mid` | `*_ssp245_2045-2055.nc` | 2045–2054 |
+   | `uncoupled/ssp245_late` | `*_ssp245_2085-2095.nc` | 2085–2094 |
+   | `uncoupled/ssp585_mid` | `*_ssp585_2045-2055.nc` | 2045–2054 |
+   | `uncoupled/ssp585_late` | `*_ssp585_2085-2095.nc` | 2085–2094 |
+   | `offline/historical` | `*_historical_offline_2005-2015.nc` | 2005–2014 |
+
+   The coupling methods are Uncoupled (WRF's native 1-D lake model), Offline Coupled, GLSEA Coupled and Online Coupling. GLSEA and Online have no files yet. Coupled files carry a `scenario` attribute with a `_<coupling>` suffix (`historical_offline`). The `stats_*extreme_temperature_*` files aren't used.
    - Variables with a month dimension are stored as `(month, y, x)`. Variables without one are stored as `(y, x)`.
-   - Every store must contain the same variables, so switching scenario never hits a missing variable.
+   - Every store must contain the same variables, so switching scenario or coupling never hits a missing variable.
 3. **Regrid to a regular Web Mercator (EPSG:3857) grid.**
    - **Why:** MapLibre places an image overlay linearly between four corner coordinates in Web Mercator space. A grid that is regular in 3857 therefore lines up exactly. A regular lat/lon grid would be slightly misplaced in the north–south direction, and the native Lambert grid would be visibly wrong.
    - Choose a resolution close to the native WRF spacing (derive it from the 2D lat/lon if no `DX` attribute exists).
@@ -98,7 +101,7 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
    - Store 1D `x`/`y` coordinates (meters, EPSG:3857), and record the lon/lat **bounds** of the grid in attributes for the frontend.
    - Order rows **north to south** (`y` descending), so row 0 maps directly to the top of the image.
 4. **Quantize.** Store values as `int16` with CF `scale_factor`/`add_offset`:
-   - Choose `scale_factor` and `add_offset` per variable from its min/max **across all scenarios** (identical in every store), so the full range fits in int16 with precision better than the display needs (for example, 0.01 °C).
+   - Choose `scale_factor` and `add_offset` per variable from its min/max **across all stores** (identical in every store), so the full range fits in int16 with precision better than the display needs (for example, 0.01 °C).
    - `_FillValue = -32768` for missing or land-masked cells.
    - This halves the size compared with float32 and makes compression much more effective.
    - Avoid float16, because `Float16Array` browser support is still recent and uneven.
@@ -126,58 +129,67 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
 ### 3.1 Store layout (in R2)
 ```
 <bucket-root>/
-  v1/                          ← dataset version prefix (bump on breaking changes, for cache-busting)
+  v2/                          ← dataset version prefix (bump on breaking changes, for cache-busting)
     catalog.json
-    historical.zarr/
+    uncoupled/historical.zarr/
       .zmetadata               ← consolidated metadata
       mean_T2/  .zarray .zattrs 0.0.0 1.0.0 … 11.0.0   ← (month, y, x): T2, D2, monthly precip
       snow_cover_days/  .zarray .zattrs 0.0            ← (y, x): snowfall, precip days
       …
       x/ y/ month/
-    ssp245_mid.zarr/
-    ssp245_late.zarr/
-    ssp585_mid.zarr/
-    ssp585_late.zarr/
+    uncoupled/ssp245_mid.zarr/
+    uncoupled/ssp245_late.zarr/
+    uncoupled/ssp585_mid.zarr/
+    uncoupled/ssp585_late.zarr/
+    offline/historical.zarr/
+  v1/                          ← previous layout (one store per scenario), kept until it's deleted by hand
 ```
-- **One store per scenario.** Changing the scenario switches the store URL.
-- **Variables are arrays inside each store**, named by their source variable names, and share the `x`/`y` (and `month`) coordinates. All five stores have the same variables, shapes and encodings.
+- **One store per (coupling method, scenario).** Changing either switches the store URL.
+- **Variables are arrays inside each store**, named by their source variable names, and share the `x`/`y` (and `month`) coordinates. All stores have the same variables, shapes and encodings.
 - Each variable's `.zattrs` holds `scale_factor`, `add_offset`, `units`, and `long_name`. The fill value (`-32768`) is in `.zarray` as `fill_value` (zarrita: `arr.fillValue`), not in `.zattrs`.
-- The store's root `.zattrs` holds `crs`, the lon/lat `west`/`south`/`east`/`north` bounds of the outer cell edges (the same values as `catalog.bounds`), and the store's `scenario` key and `years`.
+- The store's root `.zattrs` holds `crs`, the lon/lat `west`/`south`/`east`/`north` bounds of the outer cell edges (the same values as `catalog.bounds`), and the store's `coupling` and `scenario` keys and `years`.
 
 ### 3.2 `catalog.json` (frontend entry point)
 The frontend fetches this first and builds all controls from it. Nothing about variables, months or scenarios is hard-coded in the UI.
 ```json
 {
-  "version": "v1",
+  "version": "v2",
   "dataset": "GL-WRF regional simulation · 131×160 cropped grid · 10-year climatologies",
   "bounds": { "west": -93.5, "south": 40.0, "east": -74.0, "north": 50.5 },
   "grid": { "crs": "EPSG:3857", "width": 600, "height": 450 },
+  "couplings": {
+    "uncoupled": { "label": "Uncoupled",       "info": "WRF Native 1-D Lake Model Used" },
+    "offline":   { "label": "Offline Coupled", "info": "FVCOM 3-D Lake Model forced by Uncoupled WRF used as Lake Surface Conditions" },
+    "glsea":     { "label": "GLSEA Coupled",   "info": "…" },
+    "online":    { "label": "Online Coupling", "info": "…" }
+  },
   "scenarios": {
-    "historical":  { "label": "historical", "years": "2005–2014", "store": "v1/historical.zarr" },
-    "ssp245_mid":  { "label": "ssp245 midcentury",  "ssp": "ssp245", "period": "midcentury",  "years": "2045–2054", "store": "v1/ssp245_mid.zarr" },
-    "ssp245_late": { "label": "ssp245 latecentury", "ssp": "ssp245", "period": "latecentury", "years": "2085–2094", "store": "v1/ssp245_late.zarr" },
-    "ssp585_mid":  { "label": "ssp585 midcentury",  "ssp": "ssp585", "period": "midcentury",  "years": "2045–2054", "store": "v1/ssp585_mid.zarr" },
-    "ssp585_late": { "label": "ssp585 latecentury", "ssp": "ssp585", "period": "latecentury", "years": "2085–2094", "store": "v1/ssp585_late.zarr" }
+    "historical":  { "label": "Historical", "years": "2005–2014",
+                     "stores": { "uncoupled": "v2/uncoupled/historical.zarr", "offline": "v2/offline/historical.zarr" } },
+    "ssp245_mid":  { "label": "SSP2-4.5 mid-century", "ssp": "ssp245", "period": "midcentury", "years": "2045–2054",
+                     "stores": { "uncoupled": "v2/uncoupled/ssp245_mid.zarr" } },
+    "…": {}
   },
   "months": ["January", "February", "…", "December"],
   "variables": {
-    "mean_T2":         { "label": "Mean T2",         "units": "°C",        "colormap": "RdBu_r",  "range": [-20, 30], "month": true },
+    "mean_T2":         { "label": "Mean T2",         "units": "°C",        "colormap": ["#011959", "…"], "range": [-16, 27], "month": true,
+                         "diff_colormap": "RdBu_r", "diff_range": [-8.1, 8.1] },
     "snow_cover_days": { "label": "Snow cover days", "units": "days/year", "colormap": "Blues",   "range": [0, 200],  "month": false },
     "lake_basin":      { "label": "Great Lakes drainage basin", "units": "", "colormap": ["#4477aa", "…"], "range": [1, 5], "month": false,
                          "categories": ["Lake Superior", "…"], "centers": [[-87.95, 47.91], "…"] }
   },
-  "defaults": { "var": "mean_T2", "scn": "historical", "m": 0 }
+  "defaults": { "var": "mean_T2", "cpl": "uncoupled", "scn": "historical", "m": 0 }
 }
 ```
-(The values above are illustrative.) `colormap` is either a d3-scale-chromatic scheme name (a `_r` suffix reverses it) or a list of hex color stops from low to high. The stop lists are sampled once from the `colormaps` Python package (not a build dependency): `batlow` for every temperature (T2, dew point D2, lake surface), `bamako` for precipitation, ColorBrewer `bupu` for everything else (humidity, pressure, lake ice); snowfall keeps its own ramps (the user-chosen snowfall-amount ramp white → light pink → dark pink → purple → dark blue → light blue, range pinned to start at 0, and a perceptually linear lilac → indigo ramp for snow day-counts). `preprocess/tests` checks this assignment. Each variable also has a `group` ("Temperature", "Humidity and pressure", "Precipitation", "Snowfall" or "Lakes") that sections the variable menu; a group's variables must be adjacent in the catalog. A **categorical** variable (`lake_basin`) adds `categories` (code n is `categories[n-1]`, drawn in `colormap[n-1]`) and `centers` (one `[lon, lat]` label position per category); its `range` is `[1, n]` and its `units` is empty. For a variable without a month dimension, the month menu stays visible but disabled and blank. Compute display `range` values in preprocessing from the 2nd and 98th percentiles across **all scenarios and months**, rounded outward to 2 significant digits, so colorbars are stable and colors are comparable when switching scenario or month.
+(The values above are illustrative.) `colormap` is either a d3-scale-chromatic scheme name (a `_r` suffix reverses it) or a list of hex color stops from low to high. The stop lists are sampled once from the `colormaps` Python package (not a build dependency): `batlow` for every temperature (T2, dew point D2, lake surface), `bamako` for precipitation, ColorBrewer `bupu` for everything else (humidity, pressure, lake ice); snowfall keeps its own ramps (the user-chosen snowfall-amount ramp white → light pink → dark pink → purple → dark blue → light blue, range pinned to start at 0, and a perceptually linear lilac → indigo ramp for snow day-counts). `preprocess/tests` checks this assignment. Each variable also has a `group` ("Temperature", "Humidity and pressure", "Precipitation", "Snowfall" or "Lakes") that sections the variable menu; a group's variables must be adjacent in the catalog. A **categorical** variable (`lake_basin`) adds `categories` (code n is `categories[n-1]`, drawn in `colormap[n-1]`) and `centers` (one `[lon, lat]` label position per category); its `range` is `[1, n]` and its `units` is empty. For a variable without a month dimension, the month menu stays visible but disabled and blank. Compute display `range` values in preprocessing from the 2nd and 98th percentiles across **all scenarios and months**, rounded outward to 2 significant digits, so colorbars are stable and colors are comparable when switching scenario or month. Every non-categorical variable also has `diff_colormap` (`RdBu_r` for all, by the user's choice: red = B higher) and `diff_range` `[-R, R]`, where R is the 98th percentile of |B − A| pooled over every pair of stores and month, rounded up to 2 significant digits. The Diffs Viewer uses them.
 
-The scenario control's layout (historical left of a 2×2 grid) is built from the `ssp` and `period` fields, and its row and column headers show `ssp_label` (e.g. "SSP2-4.5") and `period_label` (e.g. "Mid-century"). The `historical` scenario has neither field. A scenario whose store hasn't been built yet has `"store": null`, and the UI shows it disabled.
+The scenario control's layout (historical left of a 2×2 grid) is built from the `ssp` and `period` fields, and its row and column headers show `ssp_label` (e.g. "SSP2-4.5") and `period_label` (e.g. "Mid-century"). The `historical` scenario has neither field. Each scenario's `stores` maps coupling key → store path. A missing coupling means no data for that pair, and the UI shows it greyed out. A coupling with no stores at all is greyed out too, though its (i) description still opens.
 
 ---
 
 ## 4. Data storage layer (Cloudflare R2)
 
-**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v1/` path in `src/data/catalog.ts`).
+**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand.
 
 **Function:** public object storage that serves Zarr chunks and `catalog.json` to the browser over HTTPS, supporting range requests and CORS.
 
@@ -211,7 +223,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
    - `catalog.json` and `.zmetadata`: `Cache-Control: public, max-age=300`, so updates propagate quickly
 5. **Upload** with `rclone` (remote type `s3`, provider `Cloudflare`, endpoint `https://<account_id>.r2.cloudflarestorage.com`):
    ```bash
-   rclone sync preprocess/out/v1 r2:gl-wrf-data/v1 --header-upload "Cache-Control: public, max-age=31536000, immutable" --progress
+   rclone sync preprocess/out/v2 r2:gl-wrf-data/v2 --header-upload "Cache-Control: public, max-age=31536000, immutable" --progress
    ```
    Upload `catalog.json` separately, with the shorter cache header.
 6. **Secrets.** R2 access keys are used **only** on the developer machine for uploads. They are never committed and never shipped to the frontend. The frontend only does anonymous public GETs.
@@ -230,7 +242,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
 ```ts
 import * as zarr from "zarrita";
 
-const store = await zarr.withConsolidated(new zarr.FetchStore(`${DATA_BASE_URL}/v1/ssp245_mid.zarr`));
+const store = await zarr.withConsolidated(new zarr.FetchStore(`${DATA_BASE_URL}/v2/uncoupled/ssp245_mid.zarr`));
 const group = await zarr.open(store, { kind: "group" });
 const arr = await zarr.open(group.resolve("mean_T2"), { kind: "array" });
 
@@ -278,8 +290,10 @@ Show the required attribution.
 2. Map each value to RGBA with a colormap lookup table, for example a 256-entry LUT built from `d3-scale-chromatic`, clamped to the catalog `range`. Make `NaN` fully transparent.
 3. Write the result into an `ImageData` on an offscreen canvas, then convert it to a blob URL with `canvas.toBlob` and `URL.createObjectURL`. Revoke the previous URL.
 4. Show it with a MapLibre **`image` source** whose `coordinates` are the four corners from `catalog.bounds`, in the order `[[W,N],[E,N],[E,S],[W,S]]`. Update it with `source.updateImage({ url, coordinates })`.
-5. Add the raster layer **below the basemap's label layers** (`beforeId` set to the first symbol layer). Overlay opacity is a 0–100% slider (default 80%). An **Options** menu holds two checkboxes, Map labels (every basemap symbol layer) and Lake outlines (a Great Lakes shoreline from a bundled GeoJSON, `src/map/greatLakes.json`, extracted once from Natural Earth 10m lakes, drawn between the data and the labels), and two radios, Global colormap (the catalog `range`, default) and Local colormap (the 2nd–98th percentile of the field(s) on screen, rounded outward to 2 significant digits by `src/map/range.ts`; falls back to the catalog range when there's no spread). Opacity, labels and outlines aren't stored in the URL; the local colormap is (`cmap=local`). Categorical variables are drawn one color per code with their category names as map labels, and have no local range.
-6. Set `raster-resampling: "nearest"` to show true grid cells, or `"linear"` for a smoothed look. Make this a user toggle if useful.
+5. Add the raster layer **below the basemap's label layers** (`beforeId` set to the first symbol layer). An **Options** menu holds two checkboxes, Map labels (every basemap symbol layer) and Lake outlines (a Great Lakes shoreline from a bundled GeoJSON, `src/map/greatLakes.json`, extracted once from Natural Earth 10m lakes, drawn between the data and the labels), and two radios, Global colormap (the catalog `range`, default) and Local colormap (the 2nd–98th percentile of the field(s) on screen, rounded outward to 2 significant digits by `src/map/range.ts`; falls back to the catalog range when there's no spread), and at the bottom the overlay opacity slider (0–100%, default 80%), sized to the menu's width. Opacity, labels and outlines aren't stored in the URL; the local colormap is (`cmap=local`). Categorical variables are drawn one color per code with their category names as map labels, and have no local range.
+6. **Diffs Viewer:** the frontend loads A and B and computes B − A (`src/map/difference.ts`; NaN where either is missing), drawn with `diff_colormap`. Global uses `diff_range`; Local uses the same symmetric rule on the field on screen. Hover and pin readouts show a sign.
+7. **Export** (`src/export/figure.ts`, Canvas 2D, no dependency): a PNG of the full domain in a matplotlib-like style. Single Viewer gives one panel. Side by Side and Diffs Viewer give three (A, B, Difference (B − A)), or two for a categorical variable. It follows the local/global and lake-outline options, never draws basemap labels, and is saved at 2×.
+8. Set `raster-resampling: "nearest"` to show true grid cells, or `"linear"` for a smoothed look. Make this a user toggle if useful.
 
 ### 6.3 Upgrade path (only if needed)
 If redrawing becomes slow (large grids, live colormap or range changes), replace step 2–4 with a **custom WebGL layer**. Upload the raw values as a float texture and apply the colormap in a fragment shader. Alternatively, use deck.gl's `BitmapLayer` through `@deck.gl/mapbox`'s `MapboxOverlay`.
@@ -288,10 +302,14 @@ If redrawing becomes slow (large grids, live colormap or range changes), replace
 | Component | Function |
 |---|---|
 | `MapView.tsx` | `react-map-gl` map, basemap, data overlay layer. Pan/zoom and `hash` view sync are bonus features. |
-| `Controls.tsx` | Variable select; month select (shown only when the variable has `month: true`); scenario selector with historical to the left of a 2×2 grid (columns midcentury and latecentury, rows ssp245 above ssp585), hidden in the side-by-side view. All built from the catalog. |
-| `MapToolbar.tsx` | Floating bar along the top of the map (a strip above both maps in the side-by-side view): colorbar, opacity slider, `OptionsMenu.tsx` |
+| `ModeTabs.tsx` | Three equal browser-style tabs under the nameplate: Single Viewer, Side by Side, Diffs Viewer (disabled for categorical variables) |
+| `Controls.tsx` | Variable select; month select (shown only when the variable has `month: true`); coupling method (`CouplingPicker.tsx`, 2×2) above the scenario selector with historical to the left of a 2×2 grid (columns midcentury and latecentury, rows ssp245 above ssp585). Both pickers are hidden in the compare modes. All built from the catalog. |
+| `CouplingPicker.tsx` / `InfoButton.tsx` | Coupling radios with an (i) description popover each: 2×2 in the panel, or a row of four short labels over a map |
+| `ComparePicker.tsx` | Compare modes: an A or B tag, coupling row and `ScenarioBar.tsx` along the bottom of a map (one per pane in Side by Side; both over the one map in Diffs Viewer) |
+| `MapToolbar.tsx` | Floating bar along the top of the map (a strip above both maps in Side by Side): colorbar, `ExportMenu.tsx`, `OptionsMenu.tsx` (which holds the opacity slider) |
 | `Colorbar.tsx` | Calibrated scale for the active colormap and range: ruled ticks at round values, with units ("local range" when local); a swatch legend for categorical variables |
-| `ScenarioBar.tsx` | Side-by-side view only: five flat scenario buttons along the bottom of each map |
+| `ScenarioBar.tsx` | Five flat scenario buttons, greyed out where the coupling has no data |
+| `useDismiss.ts` | Shared outside-click and Escape handling for the Options, Export and info popovers |
 | `map/MapSync.tsx` | Keeps the two side-by-side maps (`main`, `compare`) on the same view |
 | `HoverReadout.tsx` | On mouse move (`map/projection.ts` `cellAt`): `lngLat` → EPSG:3857 → grid `(row, col)` → value from the cached slice. Shows the value with units, or "no data". |
 | `LoadingIndicator.tsx` | Shows load and error state from the data layer |
@@ -322,8 +340,9 @@ If redrawing becomes slow (large grids, live colormap or range changes), replace
 │  ├─ App.tsx
 │  ├─ state/urlState.ts
 │  ├─ data/  catalog.ts zarrClient.ts decode.ts cache.ts prefetch.ts
-│  ├─ map/   MapView.tsx dataOverlay.ts colormap.ts projection.ts
-│  └─ components/  Controls.tsx Colorbar.tsx HoverReadout.tsx LoadingIndicator.tsx
+│  ├─ map/   MapView.tsx dataOverlay.ts colormap.ts projection.ts range.ts difference.ts
+│  ├─ export/  figure.ts
+│  └─ components/  Controls.tsx ModeTabs.tsx CouplingPicker.tsx ComparePicker.tsx ExportMenu.tsx Colorbar.tsx …
 ├─ preprocess/
 │  ├─ build_stores.py upload.sh
 │  ├─ tests/  (pytest)
@@ -333,9 +352,11 @@ If redrawing becomes slow (large grids, live colormap or range changes), replace
 
 ### 7.3 URL state (shareable links)
 - **Data selection** goes in **query params**, for example `?var=mean_T2&scn=ssp245_mid&m=6` (`m` is the 0-based month index).
-- **Side-by-side view**: `scn2` holds the right map's scenario (left out for a single map; ignored unless it names a scenario with a store). **Local colormap**: `cmap=local` (left out when global, and for categorical variables).
+- **Mode**: `mode=split` (Side by Side) or `mode=diff` (Diffs Viewer), left out for Single Viewer. An old link with `scn2` and no `mode` opens Side by Side.
+- **Coupling**: `cpl` (left out when it's the default, `uncoupled`). A coupling with no data for the scenario falls back to its historical scenario.
+- **B** (compare modes only): `cpl2` and `scn2`. B is kept different from A. **Local colormap**: `cmap=local` (left out when global, and for categorical variables).
 - **Map view** goes in the **hash** using MapLibre's built-in `hash` option (on the left map only; the right map follows it), for example `#6.2/45.1/-84.3` (zoom, lat, lon). With a hash present the map opens there; without one it fits the domain below the toolbar.
-- On load: parse the params, **validate them against `catalog.json`** (an unknown `var` or `scn`, or an out-of-range `m`, falls back to `defaults`), and write back the normalized values.
+- On load: parse the params, **validate them against `catalog.json`** (an unknown `var`, `cpl` or `scn`, or an out-of-range `m`, falls back to `defaults`), and write back the normalized values.
 - On change: update with `history.replaceState`, not `pushState`, so the back button isn't flooded. Use `pushState` only for deliberate, discrete changes if needed.
 - When the variable changes to one without a month dimension, drop `m` from the URL. When it changes back, restore the last month or the default.
 - There is a single route, so no client-side router and no 404 fallback are required.

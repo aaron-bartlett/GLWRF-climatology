@@ -7,7 +7,8 @@ import build_stores
 
 
 def test_top_level_keys(catalog):
-    assert set(catalog) == {"version", "dataset", "bounds", "grid", "scenarios", "months", "variables", "defaults"}
+    assert set(catalog) == {"version", "dataset", "bounds", "grid", "couplings", "scenarios", "months", "variables",
+                            "defaults"}
     assert catalog["version"] == build_stores.VERSION
 
 
@@ -20,17 +21,25 @@ def test_grid_matches_store(catalog, raw):
     assert catalog["grid"] == {"crs": "EPSG:3857", "width": raw.sizes["x"], "height": raw.sizes["y"]}
 
 
-def test_every_scenario_has_a_store(catalog, out_dir):
-    root = out_dir.parent  # store paths are relative to the bucket root, above v1/
+def test_every_store_exists(catalog, out_dir):
+    root = out_dir.parent  # store paths are relative to the bucket root, above v2/
+    paths = [p for scn in catalog["scenarios"].values() for p in scn["stores"].values()]
+    assert len(paths) == len(build_stores.STORES)
+    for path in paths:
+        assert (root / path / ".zmetadata").exists()
+
+
+def test_couplings(catalog):
+    assert list(catalog["couplings"]) == ["uncoupled", "offline", "glsea", "online"]
+    assert all(c["label"] and c["info"] for c in catalog["couplings"].values())
     for scn in catalog["scenarios"].values():
-        assert (root / scn["store"] / ".zmetadata").exists()
+        assert set(scn["stores"]) <= set(catalog["couplings"])
+    assert set(catalog["scenarios"]["historical"]["stores"]) == {"uncoupled", "offline"}
 
 
 def test_variables_exist_in_every_store(catalog, out_dir):
-    for scn in catalog["scenarios"].values():
-        if scn["store"] is None:
-            continue
-        ds = xr.open_zarr(out_dir.parent / scn["store"])
+    for path in [p for scn in catalog["scenarios"].values() for p in scn["stores"].values()]:
+        ds = xr.open_zarr(out_dir.parent / path)
         for var, meta in catalog["variables"].items():
             assert var in ds
             assert ("month" in ds[var].dims) == meta["month"]
@@ -58,7 +67,7 @@ def test_groups_are_contiguous(catalog):
 def test_ranges_within_data_across_scenarios(catalog, stores):
     for var, meta in catalog["variables"].items():
         lo, hi = meta["range"]
-        step = stores["historical"][var].encoding["scale_factor"]  # decoded extremes are within half a step
+        step = stores["uncoupled/historical"][var].encoding["scale_factor"]  # decoded extremes are within half a step
         pinned = build_stores.VARIABLES[var].get("range_min")  # e.g. snowfall amounts start at 0 by design
         assert lo == pinned or min(float(ds[var].min()) for ds in stores.values()) - step <= lo, var
         assert lo < hi, var
@@ -67,7 +76,7 @@ def test_ranges_within_data_across_scenarios(catalog, stores):
 
 def test_defaults_valid(catalog):
     d = catalog["defaults"]
-    assert d["var"] in catalog["variables"] and d["scn"] in catalog["scenarios"]
+    assert d["var"] in catalog["variables"] and d["cpl"] in catalog["scenarios"][d["scn"]]["stores"]
     assert 0 <= d["m"] < len(catalog["months"])
 
 
@@ -78,7 +87,7 @@ def test_scenario_grid_fields(catalog):
     others = [s for k, s in scns.items() if k != "historical"]
     assert all({"ssp", "ssp_label", "period", "period_label"} <= set(s) for s in others)
     assert len({(s["ssp"], s["period"]) for s in others}) == len(others)
-    assert all("store" in s for s in scns.values())
+    assert all("stores" in s for s in scns.values())
 
 
 def _lightness(hex_color):
@@ -114,3 +123,14 @@ def test_colormap_assignment(catalog):
         else:
             expected = [build_stores.BUPU]
         assert meta["colormap"] in expected, var
+
+
+def test_diff_fields(catalog):
+    """Symmetric B − A range and red–blue (RdBu_r) for every non-categorical variable (user's choice)."""
+    for var, meta in catalog["variables"].items():
+        if "categories" in meta:
+            assert "diff_range" not in meta and "diff_colormap" not in meta
+            continue
+        lo, hi = meta["diff_range"]
+        assert hi > 0 and lo == -hi, var
+        assert meta["diff_colormap"] == "RdBu_r", var

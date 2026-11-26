@@ -1,4 +1,5 @@
-import type { Catalog } from "../data/catalog";
+import { resolve, storeFor, type Catalog } from "../data/catalog";
+import CouplingPicker from "./CouplingPicker";
 import { scenarioGrid } from "../data/scenarioGrid";
 import { variableGroups } from "../data/variableGroups";
 import type { Selection } from "../state/urlState";
@@ -7,16 +8,16 @@ interface Props {
   catalog: Catalog;
   sel: Selection;
   onChange: (sel: Selection) => void;
-  split: boolean; // side-by-side view: scenarios are picked on the maps instead
+  compare: boolean; // Side by Side / Diffs Viewer: coupling and scenarios are picked on the maps instead
 }
 
-export default function Controls({ catalog, sel, onChange, split }: Props) {
+export default function Controls({ catalog, sel, onChange, compare }: Props) {
   const variable = catalog.variables[sel.var];
   const grid = scenarioGrid(catalog);
 
   const scenarioCell = (key: string) => {
     const s = catalog.scenarios[key];
-    const available = s.store !== null;
+    const available = !!storeFor(catalog, sel.cpl, key);
     return (
       <label key={key} className={`scenario${available ? "" : " is-unavailable"}`}>
         <input
@@ -40,7 +41,9 @@ export default function Controls({ catalog, sel, onChange, split }: Props) {
         <select value={sel.var} onChange={(e) => onChange({ ...sel, var: e.target.value })}>
           {variableGroups(catalog).map((g) => {
             const options = g.keys.map((key) => (
-              <option key={key} value={key}>{catalog.variables[key].label}</option>
+              <option key={key} value={key} disabled={sel.mode === "diff" && !!catalog.variables[key].categories}>
+                {catalog.variables[key].label}
+              </option>
             ));
             return g.label ? <optgroup key={g.label} label={g.label}>{options}</optgroup> : options;
           })}
@@ -62,7 +65,18 @@ export default function Controls({ catalog, sel, onChange, split }: Props) {
         </select>
       </label>
 
-      {!split && <fieldset className="field">
+      {!compare && <fieldset className="field">
+        <legend className="field-label">Coupling method</legend>
+        <CouplingPicker
+          catalog={catalog}
+          variant="panel"
+          value={sel.cpl}
+          label="Coupling method"
+          onChange={(c) => onChange({ ...sel, ...resolve(catalog, c, sel.scn) })}
+        />
+      </fieldset>}
+
+      {!compare && <fieldset className="field">
         <legend className="field-label">Scenario</legend>
         <div className="scenario-grid" style={{ gridTemplateColumns: `repeat(${grid.baselines.length + grid.periods.length}, 1fr)` }}>
           {/* Baseline years sit level with the period years */}

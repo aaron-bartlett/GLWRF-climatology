@@ -1,6 +1,7 @@
 import type { Variable } from "../data/catalog";
 import Colorbar from "./Colorbar";
 import OptionsMenu from "./OptionsMenu";
+import ExportMenu from "./ExportMenu";
 
 interface Props {
   variable: Variable;
@@ -13,31 +14,18 @@ interface Props {
   onLabels: (v: boolean) => void;
   outlines: boolean;
   onOutlines: (v: boolean) => void;
+  onExport: () => Promise<void>;
+  exportDisabled: boolean; // nothing loaded (yet) to export
 }
 
-/** Floating bar over the map: colorbar, overlay opacity and the options menu. */
-export default function MapToolbar({ variable, range, local, onLocal, opacity, onOpacity, ...options }: Props) {
-  const percent = Math.round(opacity * 100);
+/** Floating bar over the map: colorbar, Export, and the options menu (which holds the overlay opacity). */
+export default function MapToolbar({ variable, range, local, onLocal, onExport, exportDisabled, ...options }: Props) {
   const categorical = !!variable.categories;
   return (
     <div className="toolbar">
       <Colorbar variable={variable} range={range} local={local && !categorical} />
-      <label className="toolbar-group">
-        <span className="toolbar-label">
-          Opacity <output className="toolbar-value">{percent}%</output>
-        </span>
-        <input
-          type="range"
-          className="slider"
-          aria-label="Opacity"
-          min={0}
-          max={100}
-          step={5}
-          value={percent}
-          onChange={(e) => onOpacity(Number(e.target.value) / 100)}
-        />
-      </label>
-      <div className="toolbar-group">
+      <div className="toolbar-group toolbar-menus">
+        <ExportMenu onExport={onExport} disabled={exportDisabled} />
         <OptionsMenu {...options} local={local} onLocal={onLocal} localDisabled={categorical} />
       </div>
     </div>

@@ -65,11 +65,40 @@ h1, h2, p, figure, fieldset { margin: 0; }
   letter-spacing: -0.005em;
 }
 
+/* View-mode tabs: three equal browser-style tabs on a rule; the active one is a raised box joined to the panel */
+.mode-tabs { display: flex; margin-top: -12px; border-bottom: 1px solid var(--rule); }
+.mode-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-bottom: -1px;
+  padding: 7px 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.mode-tab:hover:enabled { background: var(--hover); color: var(--ink); }
+.mode-tab[aria-selected="true"] {
+  border-color: var(--rule);
+  border-bottom-color: var(--surface);
+  background: var(--surface);
+  color: var(--ink);
+}
+.mode-tab:disabled { color: var(--ink-3); cursor: not-allowed; }
+.mode-tab:focus-visible { outline-offset: -2px; }
+
 /* Caption: what the figure shows */
 .caption { display: grid; gap: 4px; }
 .caption-title { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.015em; }
 .caption-units { display: block; font-weight: 400; color: var(--ink-2); }
 .caption-detail { font-size: 15px; }
+.caption-month { display: block; }
 .caption-dataset { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
 .caption-error {
   margin-top: 4px;
@@ -112,9 +141,6 @@ h1, h2, p, figure, fieldset { margin: 0; }
 .nav-button:hover { background: var(--hover); }
 .nav-button:focus-visible { position: relative; z-index: 1; }
 .nav-button svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-/* Split (top right of the single map) and close (top right of the right map) */
-.nav-button.split-button { flex: none; margin: 0; border-radius: 2px; }
-.map-nav + .split-button { margin-left: auto; }
 
 /* Floating toolbar: colorbar + display toggles */
 .toolbar {
@@ -130,9 +156,6 @@ h1, h2, p, figure, fieldset { margin: 0; }
 }
 .toolbar .colorbar { width: 280px; }
 .toolbar-group { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; }
-.toolbar-label { padding: 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
-.toolbar-value { font-weight: 400; color: var(--ink); }
-.slider { width: 160px; height: 30px; margin: 0; cursor: pointer; }
 .toggle {
   display: grid;
   place-items: center;
@@ -154,7 +177,8 @@ h1, h2, p, figure, fieldset { margin: 0; }
 /* Options menu: flat popover under its trigger */
 .options { position: relative; }
 .options-trigger { display: flex; align-items: center; gap: 8px; }
-.options-trigger svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.options-trigger svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar-menus { display: flex; gap: 8px; }
 .menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -188,6 +212,11 @@ h1, h2, p, figure, fieldset { margin: 0; }
 .menu-item:focus-visible { outline-offset: -2px; }
 .menu-check { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .menu-separator { height: 1px; margin: 4px 0; background: var(--rule); }
+/* Opacity: label + slider, aligned with the item text and never wider than the menu */
+.menu-slider { display: grid; gap: 2px; padding: 4px 12px 2px 30px; }
+.menu-slider-label { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.menu-slider-value { font-weight: 400; color: var(--ink); }
+.slider { width: 100%; min-width: 0; height: 24px; margin: 0; cursor: pointer; }
 
 /* Colorbar: calibrated scale */
 .colorbar { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: start; }
@@ -278,17 +307,22 @@ option { font-weight: 400; color: var(--ink); }
 .scenario.is-unavailable .scenario-name { color: var(--ink-3); text-decoration: line-through; text-decoration-thickness: 1px; }
 .scenario.is-unavailable .scenario-note { color: var(--ink-3); }
 
-/* Scenario bar: the five scenarios along the bottom of each map in the side-by-side view */
-.scenario-bar {
+/* Compare modes: an A or B picker (coupling row over the five scenarios) along the bottom of a map */
+.compare-picker {
   position: absolute;
   bottom: 36px; /* above the attribution */
   left: 50%;
   transform: translateX(-50%);
-  display: flex;
+  display: grid;
   gap: 4px;
   width: max-content;
   max-width: calc(100% - 32px);
 }
+/* Diffs Viewer: both pickers over the one map, each centred in its half */
+.diff-pickers { position: absolute; inset: auto 0 0; display: grid; grid-template-columns: 1fr 1fr; pointer-events: none; }
+.diff-pickers .compare-picker { position: relative; bottom: auto; margin-bottom: 36px; pointer-events: auto; }
+.compare-tag { font-size: 12px; font-weight: 700; line-height: 1; color: var(--ink); justify-self: start; padding: 3px 6px; border: 1px solid var(--rule); border-radius: 2px; background: var(--ground); }
+.scenario-bar { display: flex; gap: 4px; }
 .scenario-bar .scenario {
   flex: 1 1 0;
   min-width: 0;
@@ -303,6 +337,54 @@ option { font-weight: 400; color: var(--ink); }
 .scenario-bar .scenario[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .scenario-bar .scenario[aria-checked="true"] .scenario-note { color: var(--rule); }
 .scenario-bar .scenario-note:empty { display: inline; }
+/* Over the map, unavailable cells keep a ground fill so their struck-through names stay legible */
+.compare-picker .scenario.is-unavailable, .compare-picker .scenario.is-unavailable:hover { background: var(--ground); }
+
+/* Coupling method: 2×2 in the panel, one row of four (wider, shorter) over a map; (i) sits at each cell's right */
+.coupling-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.coupling-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.coupling-cell { position: relative; display: grid; min-width: 0; }
+.coupling-cell:has(.info-popover) { z-index: 3; } /* the open description sits above the neighbouring cells */
+.scenario.coupling { min-height: 36px; padding: 4px 28px 4px 8px; color: var(--ink); font: inherit; text-align: left; white-space: nowrap; }
+.coupling-bar .scenario.coupling { min-height: 28px; padding: 2px 26px 2px 8px; }
+.coupling-bar .scenario-name { font-size: 12px; }
+.scenario.coupling:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.scenario.coupling[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.coupling-cell .info { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); }
+.info-button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.info-button:hover { background: var(--hover); color: var(--ink); }
+.scenario.coupling[aria-checked="true"] + .info .info-button { color: var(--surface); }
+.scenario.coupling[aria-checked="true"] + .info .info-button:hover { color: var(--ink); }
+.info-button svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.info-popover {
+  position: absolute;
+  right: -4px;
+  z-index: 3;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+.info-popover.is-below { top: calc(100% + 6px); }
+.info-popover.is-above { bottom: calc(100% + 6px); }
 
 /* Map frame + tick collar (SVG over the map) */
 .domain-frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -386,7 +468,7 @@ option { font-weight: 400; color: var(--ink); }
   transition: background-color 150ms var(--ease);
 }
 .disclaimer-close:hover { background: var(--hover); }
-.app.is-split .disclaimer { bottom: 96px; } /* clear of the left map's scenario bar */
+.app.is-compare .disclaimer { bottom: 148px; } /* clear of the A picker */
 .disclaimer-close svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 
 /* Narrow screens: panel stacks above the map */
@@ -395,8 +477,6 @@ option { font-weight: 400; color: var(--ink); }
   .map-top { top: 8px; left: 8px; right: 8px; flex-wrap: nowrap; gap: 8px; }
   .toolbar { flex: 1; min-width: 0; flex-wrap: nowrap; gap: 12px; padding: 6px 10px; }
   .toolbar .colorbar { flex: 1; min-width: 120px; width: auto; }
-  .toolbar-label { display: none; }
-  .slider { width: 72px; }
   .options-text { display: none; }
   .app { grid-template-columns: 1fr; grid-template-rows: auto 70vh; height: auto; }
   .panel { border-right: 0; border-bottom: 1px solid var(--rule); overflow: visible; }

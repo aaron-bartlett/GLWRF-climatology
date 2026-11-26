@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useDismiss } from "./useDismiss";
 
 interface Props {
   labels: boolean;
@@ -8,6 +9,8 @@ interface Props {
   local: boolean;
   onLocal: (v: boolean) => void;
   localDisabled: boolean; // categorical variables have no range to rescale
+  opacity: number; // 0–1
+  onOpacity: (v: number) => void;
 }
 
 const check = (
@@ -16,27 +19,14 @@ const check = (
   </svg>
 );
 
-/** "Options" dropdown: map labels and lake outlines (checkboxes), global or local colormap (radios). */
-export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, local, onLocal, localDisabled }: Props) {
+/** "Options" dropdown: map labels and lake outlines (checkboxes), global or local colormap (radios), overlay opacity. */
+export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, local, onLocal, localDisabled, opacity, onOpacity }: Props) {
+  const percent = Math.round(opacity * 100);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  useDismiss(open, () => setOpen(false), root, trigger);
 
   const item = (role: "menuitemcheckbox" | "menuitemradio", label: string, checked: boolean, onClick: () => void, disabled = false) => (
     <button type="button" role={role} className="menu-item" aria-checked={checked} disabled={disabled} onClick={onClick}>
@@ -72,6 +62,22 @@ export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, lo
           <div className="menu-separator" role="separator" />
           {item("menuitemradio", "Global colormap", !local || localDisabled, pick(false), localDisabled)}
           {item("menuitemradio", "Local colormap", local && !localDisabled, pick(true), localDisabled)}
+          <div className="menu-separator" role="separator" />
+          <label className="menu-slider">
+            <span className="menu-slider-label">
+              Opacity <output className="menu-slider-value">{percent}%</output>
+            </span>
+            <input
+              type="range"
+              className="slider"
+              aria-label="Opacity"
+              min={0}
+              max={100}
+              step={5}
+              value={percent}
+              onChange={(e) => onOpacity(Number(e.target.value) / 100)}
+            />
+          </label>
         </div>
       )}
     </div>

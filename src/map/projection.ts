@@ -1,8 +1,8 @@
 import type { Bounds } from "../data/catalog";
 
 // Web Mercator (EPSG:3857) on the unit sphere; the radius cancels out of the cell fractions below.
-const mercX = (lon: number) => (lon * Math.PI) / 180;
-const mercY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+export const mercX = (lon: number) => (lon * Math.PI) / 180;
+export const mercY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
 
 /** Grid cell (row 0 = north) under a lon/lat point, or null outside the grid. */
 export function cellAt(lon: number, lat: number, bounds: Bounds, width: number, height: number) {

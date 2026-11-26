@@ -3,16 +3,17 @@
 import numpy as np
 import xarray as xr
 
-from build_stores import source_path
+from build_stores import STORES, source_path
 
 LAKE_ONLY = ("ICEFRAC_mean", "TLAKE_sfc_mean", "lake_ice_days")
 
 
 def test_lake_file_shares_the_monthly_grid():
     """build_stores takes coordinates from the monthly file for every kind."""
-    lake = xr.open_dataset(source_path("lake_surface", "historical"))
-    geo = xr.open_dataset(source_path("monthly_mean", "historical"))
-    assert np.allclose(lake.XLAT, geo.XLAT) and np.allclose(lake.XLONG, geo.XLONG)
+    geo = xr.open_dataset(source_path("monthly_mean", "uncoupled", "historical"))
+    for cpl, scn in STORES:
+        lake = xr.open_dataset(source_path("lake_surface", cpl, scn))
+        assert np.allclose(lake.XLAT, geo.XLAT) and np.allclose(lake.XLONG, geo.XLONG), (cpl, scn)
 
 
 def test_display_units(decoded):
@@ -32,7 +33,7 @@ def test_lake_only_fields_are_masked(decoded):
 
 
 def test_basin_codes(stores):
-    ref = stores["historical"].lake_basin.values
+    ref = stores["uncoupled/historical"].lake_basin.values
     codes = ref[~np.isnan(ref)]
     assert np.array_equal(codes, np.round(codes)) and set(np.unique(codes)) == {1, 2, 3, 4, 5}
     for scn, ds in stores.items():

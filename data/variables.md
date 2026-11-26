@@ -1,6 +1,6 @@
 # Variables
 
-This maps each displayed variable to its source NetCDF file and variable name. Each file exists once per scenario (see the file table in tech_stack.md §2.3). The value ranges listed are the observed min–max across the whole grid. Ranges are for the historical files. Apart from the lake-surface fields (NaN over land), no historical variable contains NaNs (see "Data anomalies" for the others).
+This maps each displayed variable to its source NetCDF file and variable name. Each file exists once per coupling method and scenario (see "Coupling methods" below and the file table in tech_stack.md §2.3). The value ranges listed are the observed min–max across the whole grid. Ranges are for the historical files. Apart from the lake-surface fields (NaN over land), no historical variable contains NaNs (see "Data anomalies" for the others).
 
 ## Source files
 | Key | File | Dimensions | Coordinates |
@@ -9,6 +9,18 @@ This maps each displayed variable to its source NetCDF file and variable name. E
 | `precip` | `stats_precipitation_historical_2005-2015.nc` | `lat`=145, `lon`=174, `month`=12, `season`=4, `day`=3652 | 2D `lat`, `lon` |
 | `monthly` | `stats_monthly_mean_historical_2005-2015.nc` | `south_north`=145, `west_east`=174, `month`=12 | 2D `XLAT`, `XLONG` |
 | `lake` | `stats_lake_surface_historical_2005-2015.nc` | `month`=12, `south_north`=145, `west_east`=174, `stat`=1 | 2D `XLAT`, `XLONG` |
+
+### Coupling methods
+Every store is one (coupling method, scenario) pair. The file suffix after `stats_<kind>_` picks the pair:
+
+| Store | Suffix | `scenario` attribute |
+|---|---|---|
+| `uncoupled/historical` | `historical_2005-2015` | `historical` |
+| `uncoupled/ssp245_mid`, `uncoupled/ssp245_late` | `ssp245_2045-2055`, `ssp245_2085-2095` | `ssp245` |
+| `uncoupled/ssp585_mid`, `uncoupled/ssp585_late` | `ssp585_2045-2055`, `ssp585_2085-2095` | `ssp585` |
+| `offline/historical` | `historical_offline_2005-2015` | `historical_offline` |
+
+GLSEA Coupled and Online Coupling have no files yet. Not used: `stats_extreme_temperature_*` and `stats_6hextreme_temperature_*` (none of their variables are in the catalog).
 
 ## Snowfall
 | Label | File | Variable | Dims | Units | Range |
@@ -83,7 +95,8 @@ The `month` coordinate runs 1–12 in both the `monthly` and `precip` files.
 - **The `lake` file has `month` first** (the others have it last) and a size-1 `stat` dim on its 2D fields, which preprocessing squeezes out. Its `XLAT`/`XLONG` match `monthly` (checked by `tests/test_lakes.py`).
 - **`lake_basin` is a string variable.** Preprocessing stores it as int16 codes 1–5 (Superior, Michigan, Huron, Erie, Ontario; `NONE` becomes fill) with scale 1 and offset 0. The catalog carries the names, one color each, and a label position per basin (the mean lon/lat of its native cells).
 - **Lake fields are regridded nearest-neighbour**, masked to the native domain. Bilinear would turn every lake cell next to land into NaN.
-- **All five scenarios exist**, and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys.
+- **Six stores exist** (five Uncoupled scenarios, Offline Historical), and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys, with a `_<coupling>` suffix for coupled files (`historical_offline`).
+- **The build also computes difference fields:** `diff_range` (symmetric, from the 98th percentile of |B − A| over every pair of stores) and `diff_colormap` (a diverging d3 scheme) per non-categorical variable.
 
 ## Data anomalies (report to the data producer)
 These are built as-is. NaN cells show as "no data", and display ranges (2nd–98th percentile) ignore the outliers.
@@ -93,3 +106,6 @@ These are built as-is. NaN cells show as "no data", and display ranges (2nd–98
 - **`TLAKE_sfc_mean` reaches 251.6 K (−21.6 °C)** in historical, and about 27% of valid lake cell-months are below 0 °C. Under ice cover the top layer seems to follow the ice or snow temperature.
 - **"Winter" is Nov–Mar** for `winter_daily_snowfall*` in the producer's documentation, but the site labels say Nov–Apr. Unresolved; the labels are unchanged.
 - **Precipitation has a heavy tail in ssp585 2085–2094.** `max_precip_1day`/`5day`/`10day` reach 767/1,017/1,130 mm there. `mo_daily_precip` reaches 57 mm/day (historical max 11) and `mo_daily_precip_p95` reaches 273 mm/day, with maxima on the domain edge. There are 2,145 cell-months above 20 mm/day, compared with none in historical.
+- **Offline `TLAKE_sfc_mean` has 11 cells at exactly 253.3 K (−19.85 °C)**, and the minimum of p95/p99 is that same value. This looks like a fill or clamp value.
+- **Offline `lake_ice_days` peaks at 127.8 days**, against 256.5 for Uncoupled.
+- **The re-processed lake files (2026-11-24) revise `lake_basin` in 48 cells**, mostly `NONE` becoming a basin (27 Erie, 9 Huron, 6 Michigan, 4 Ontario, one Huron↔Michigan swap). Every numeric lake field is unchanged.

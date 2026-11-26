@@ -23,7 +23,7 @@ def catalog(out_dir):
 
 @pytest.fixture(scope="session")
 def store_path(out_dir):
-    return out_dir / "historical.zarr"
+    return out_dir / "uncoupled" / "historical.zarr"
 
 
 @pytest.fixture(scope="session")
@@ -41,10 +41,10 @@ def decoded(store_path):
 @pytest.fixture(scope="session")
 def source():
     """Historical source variables on the native grid, in display units."""
-    return build_stores.load_source()
+    return build_stores.load_source("uncoupled", "historical")
 
 
 @pytest.fixture(scope="session")
 def stores(out_dir):
-    """Every scenario's store, decoded, keyed by scenario."""
-    return {scn: xr.open_zarr(out_dir / f"{scn}.zarr").load() for scn in build_stores.SCENARIOS}
+    """Every store, decoded, keyed "coupling/scenario"."""
+    return {f"{cpl}/{scn}": xr.open_zarr(out_dir / cpl / f"{scn}.zarr").load() for cpl, scn in build_stores.STORES}

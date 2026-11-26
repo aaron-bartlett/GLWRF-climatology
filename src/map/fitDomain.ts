@@ -9,13 +9,13 @@ const COLLAR = 32; // the frame's longitude labels hang below it
 export const fitOptions = { padding: FIT_PADDING };
 
 /** Fit the data domain into the open map area of its own pane: below the top row and, in the side-by-side view,
- *  above the scenario bar (the "home" view). */
+ *  above the A/B pickers (the "home" view). */
 export function fitDomain(map: MaplibreMap, { west, south, east, north }: Bounds, animate = false) {
   const pane = map.getContainer().closest(".map-pane");
   const box = map.getContainer().getBoundingClientRect();
   const bar = pane?.querySelector(".map-top")?.getBoundingClientRect();
-  const scenarios = pane?.querySelector(".scenario-bar")?.getBoundingClientRect();
+  const pickers = [...(pane?.querySelectorAll(".compare-picker") ?? [])].map((el) => el.getBoundingClientRect().top);
   const top = bar ? bar.bottom - box.top + TOOLBAR_GAP : FIT_PADDING.top;
-  const bottom = scenarios ? box.bottom - scenarios.top + COLLAR : FIT_PADDING.bottom;
+  const bottom = pickers.length ? box.bottom - Math.min(...pickers) + COLLAR : FIT_PADDING.bottom;
   map.fitBounds([west, south, east, north], { padding: { ...FIT_PADDING, top, bottom }, animate });
 }

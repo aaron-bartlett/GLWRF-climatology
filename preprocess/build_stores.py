@@ -1,6 +1,7 @@
 """Build the Zarr stores (one per scenario) and catalog.json the frontend reads.
 
-Builds every variable in data/variables.md for all five scenarios. See tech_stack.md §2–3.
+Builds every variable in data/variables.md for every (coupling method, scenario) pair with source files.
+See tech_stack.md §2–3.
 
 Usage: python build_stores.py [--out OUT_DIR]   (default: preprocess/out)
 """
@@ -17,7 +18,7 @@ from pyproj import Transformer
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT.parent / "data"
-VERSION = "v1"
+VERSION = "v2"
 SCENARIOS = {
     "historical": {"label": "Historical", "years": "2005–2014"},
     "ssp245_mid": {"label": "SSP2-4.5 mid-century", "ssp": "ssp245", "ssp_label": "SSP2-4.5",
@@ -29,10 +30,22 @@ SCENARIOS = {
     "ssp585_late": {"label": "SSP5-8.5 late-century", "ssp": "ssp585", "ssp_label": "SSP5-8.5",
                     "period": "latecentury", "period_label": "Late-century", "years": "2085–2094"},
 }
-# Source file suffix per scenario: data/stats_{kind}_{suffix}.nc
-SOURCE_SUFFIX = {"historical": "historical_2005-2015", "ssp245_mid": "ssp245_2045-2055",
-                 "ssp245_late": "ssp245_2085-2095", "ssp585_mid": "ssp585_2045-2055",
-                 "ssp585_late": "ssp585_2085-2095"}
+# Lake coupling methods, in display order. `sources` maps scenario → source file suffix: data/stats_{kind}_{suffix}.nc.
+# One store per (coupling, scenario) pair listed here.
+COUPLINGS = {
+    "uncoupled": {"label": "Uncoupled", "info": "WRF Native 1-D Lake Model Used",
+                  "sources": {"historical": "historical_2005-2015", "ssp245_mid": "ssp245_2045-2055",
+                              "ssp245_late": "ssp245_2085-2095", "ssp585_mid": "ssp585_2045-2055",
+                              "ssp585_late": "ssp585_2085-2095"}},
+    "offline": {"label": "Offline Coupled",
+                "info": "FVCOM 3-D Lake Model forced by Uncoupled WRF used as Lake Surface Conditions",
+                "sources": {"historical": "historical_offline_2005-2015"}},
+    "glsea": {"label": "GLSEA Coupled",
+              "info": "FVCOM Output Bias-Corrected towards GLSEA used as Lake Surface Conditions", "sources": {}},
+    "online": {"label": "Online Coupling",
+               "info": "WRF and FVCOM 3-D Lake Model Dynamically Coupled with hourly surface coupling", "sources": {}},
+}
+STORES = [(cpl, scn) for cpl, c in COUPLINGS.items() for scn in c["sources"]]
 FILL = -32768
 BORDER = 7  # native cells cropped from each edge: the WRF lateral boundary zone holds erroneous values
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -58,6 +71,8 @@ SNOW_COLORMAP = ["#ffffff", "#f6c4dc", "#d9468f", "#6b2a8c", "#1d2f73", "#7cc3ea
 GROUPS = {"monthly_mean": "Temperature", "precipitation": "Precipitation", "snowfall": "Snowfall",
           "lake_surface": "Lakes"}  # by kind; a variable's own "group" overrides it
 HUMID = "Humidity and pressure"
+# Diverging d3 scheme for every B − A difference (user's choice): blue = B lower, red = B higher.
+DIFF_COLORMAP = "RdBu_r"
 SNOW_UNITS = "mm water equiv."
 # Variables from data/variables.md, in dropdown order. `kind` picks the source file; display value = source * `mul` + `add`.
 # "regrid": "nearest" keeps lake-masked fields from losing their shoreline cells; "categories" maps source strings to
@@ -165,18 +180,18 @@ to_merc = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
 to_lonlat = Transformer.from_crs("EPSG:3857", "EPSG:4326", always_xy=True)
 
 
-def source_path(kind, scn):
-    return DATA / f"stats_{kind}_{SOURCE_SUFFIX[scn]}.nc"
+def source_path(kind, cpl, scn):
+    return DATA / f"stats_{kind}_{COUPLINGS[cpl]['sources'][scn]}.nc"
 
 
-def load_source(scn="historical"):
+def load_source(cpl="uncoupled", scn="historical"):
     """Native-grid Dataset of all VARIABLES in display units, dims ([month,] south_north, west_east), 2D lat/lon,
     with BORDER cells cropped from every edge."""
-    geo = xr.open_dataset(source_path("monthly_mean", scn))
+    geo = xr.open_dataset(source_path("monthly_mean", cpl, scn))
     out = {}
     for kind in {v["kind"] for v in VARIABLES.values()}:
         # snowfall/precipitation have 2D lat/lon variables named like their dims, which xarray can't open
-        ds = xr.open_dataset(source_path(kind, scn), drop_variables=["lat", "lon"])
+        ds = xr.open_dataset(source_path(kind, cpl, scn), drop_variables=["lat", "lon"])
         ds = ds.rename_dims({d: n for d, n in {"lat": "south_north", "lon": "west_east"}.items() if d in ds.dims})
         if "stat" in ds.dims:  # lake_surface: a size-1 dim on its 2D fields
             ds = ds.squeeze("stat", drop=True)
@@ -252,6 +267,16 @@ def display_range(das, lo=None):
     return [round(float(np.floor(lo / step) * step), 6), round(float(np.ceil(hi / step) * step), 6)]
 
 
+def diff_range(das):
+    """[-R, R]: R is the 98th percentile of |a − b| pooled over every pair of stores (and months), rounded up to
+    2 significant digits."""
+    diffs = [np.abs(a.values - b.values).ravel() for i, a in enumerate(das) for b in das[i + 1:]]
+    r = float(np.nanpercentile(np.concatenate(diffs), 98))
+    step = 10.0 ** (np.floor(np.log10(r)) - 1)
+    r = round(float(np.ceil(r / step) * step), 6)
+    return [-r, r]
+
+
 def category_centers(src, name, meta):
     """[lon, lat] label position per category: the mean of its native (cropped) grid cells in `src`."""
     return [[round(float(src.lon.values[src[name].values == code].mean()), 3),
@@ -265,33 +290,38 @@ def catalog_entry(name, meta, das, src):
     if "categories" in meta:
         return {**entry, "range": [1, len(meta["categories"])], "categories": list(meta["categories"].values()),
                 "centers": category_centers(src, name, meta)}
-    return {**entry, "range": display_range(das, meta.get("range_min"))}
+    return {**entry, "range": display_range(das, meta.get("range_min")), "diff_colormap": DIFF_COLORMAP,
+            "diff_range": diff_range(das)}
 
 
 def build(out_dir):
     out_dir = Path(out_dir) / VERSION
     stores, sources = {}, {}
-    for scn in SCENARIOS:
-        sources[scn] = load_source(scn)
-        stores[scn], bounds = regrid(sources[scn])  # same native grid in every file, so same bounds
+    for cpl, scn in STORES:
+        key = f"{cpl}/{scn}"
+        sources[key] = load_source(cpl, scn)
+        stores[key], bounds = regrid(sources[key])  # same native grid in every file, so same bounds
     fields = {v: [ds[v] for ds in stores.values()] for v in VARIABLES}
     encoding = {v: encoding_for(das, VARIABLES[v]) for v, das in fields.items()}
-    for scn, ds in stores.items():
+    for (cpl, scn), ds in zip(STORES, stores.values()):
         for v, meta in VARIABLES.items():
             ds[v].attrs = {"units": meta["units"], "long_name": meta["long_name"]}
-        ds.attrs = {"crs": "EPSG:3857", **bounds, "scenario": scn, "years": SCENARIOS[scn]["years"]}
-        ds.to_zarr(out_dir / f"{scn}.zarr", mode="w", zarr_format=2, consolidated=True, encoding=encoding)
+        ds.attrs = {"crs": "EPSG:3857", **bounds, "coupling": cpl, "scenario": scn, "years": SCENARIOS[scn]["years"]}
+        ds.to_zarr(out_dir / cpl / f"{scn}.zarr", mode="w", zarr_format=2, consolidated=True, encoding=encoding)
 
-    da = stores["historical"]["mean_T2"]
+    da = stores["uncoupled/historical"]["mean_T2"]
     catalog = {
         "version": VERSION,
         "dataset": DATASET,
         "bounds": bounds,
         "grid": {"crs": "EPSG:3857", "width": da.sizes["x"], "height": da.sizes["y"]},
-        "scenarios": {k: {**v, "store": f"{VERSION}/{k}.zarr"} for k, v in SCENARIOS.items()},
+        "couplings": {k: {"label": c["label"], "info": c["info"]} for k, c in COUPLINGS.items()},
+        "scenarios": {k: {**v, "stores": {cpl: f"{VERSION}/{cpl}/{k}.zarr" for cpl, s in STORES if s == k}}
+                      for k, v in SCENARIOS.items()},
         "months": MONTHS,
-        "variables": {v: catalog_entry(v, meta, fields[v], sources["historical"]) for v, meta in VARIABLES.items()},
-        "defaults": {"var": "mean_T2", "scn": "historical", "m": 0},
+        "variables": {v: catalog_entry(v, meta, fields[v], sources["uncoupled/historical"])
+                      for v, meta in VARIABLES.items()},
+        "defaults": {"var": "mean_T2", "cpl": "uncoupled", "scn": "historical", "m": 0},
     }
     (out_dir / "catalog.json").write_text(json.dumps(catalog, indent=2, ensure_ascii=False))
     return out_dir

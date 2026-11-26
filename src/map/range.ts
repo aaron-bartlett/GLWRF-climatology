@@ -1,5 +1,5 @@
 /** Linear interpolation between order statistics (numpy's default percentile method). */
-function percentile(sorted: Float64Array, p: number): number {
+export function percentile(sorted: Float64Array, p: number): number {
   const pos = (p / 100) * (sorted.length - 1);
   const i = Math.floor(pos);
   return i + 1 < sorted.length ? sorted[i] + (sorted[i + 1] - sorted[i]) * (pos - i) : sorted[i];

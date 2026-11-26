@@ -1,41 +1,52 @@
-"""Scenario stores: labeled correctly, built from the right files, and interchangeable for the frontend."""
+"""Stores: one per (coupling, scenario), labeled correctly, built from the right files, interchangeable for the frontend."""
 
+import numpy as np
 import xarray as xr
 
-from build_stores import SCENARIOS, VARIABLES, source_path
+from build_stores import SCENARIOS, STORES, VARIABLES, source_path
 
 
 def test_source_files_match_scenario():
-    """Each scenario's source files declare that scenario and its first year (guards against swapped files)."""
-    for scn, meta in SCENARIOS.items():
+    """Each store's source files declare its scenario (+ coupling suffix) and first year (guards against swapped files)."""
+    for cpl, scn in STORES:
+        meta = SCENARIOS[scn]
+        expected = meta.get("ssp", "historical") + ("" if cpl == "uncoupled" else f"_{cpl}")
         for kind in {v["kind"] for v in VARIABLES.values()}:
-            attrs = xr.open_dataset(source_path(kind, scn), drop_variables=["lat", "lon"]).attrs
-            assert attrs["scenario"] == meta.get("ssp", "historical"), (scn, kind)
-            assert str(attrs["start_year"]) == meta["years"][:4], (scn, kind)
+            attrs = xr.open_dataset(source_path(kind, cpl, scn), drop_variables=["lat", "lon"]).attrs
+            assert attrs["scenario"] == expected, (cpl, scn, kind)
+            assert str(attrs["start_year"]) == meta["years"][:4], (cpl, scn, kind)
 
 
 def test_store_attrs_label_scenario(stores, catalog):
-    for scn, ds in stores.items():
-        assert ds.attrs["scenario"] == scn
+    ref = stores["uncoupled/historical"]
+    for (cpl, scn), ds in zip(STORES, stores.values()):
+        assert ds.attrs["coupling"] == cpl and ds.attrs["scenario"] == scn
         assert ds.attrs["years"] == catalog["scenarios"][scn]["years"]
         for k in ("crs", "west", "south", "east", "north"):
-            assert ds.attrs[k] == stores["historical"].attrs[k], (scn, k)
+            assert ds.attrs[k] == ref.attrs[k], (cpl, scn, k)
 
 
 def test_same_variables_shapes_and_encoding(out_dir):
-    """Switching scenario never hits a missing variable or a different decoding (tech_stack.md §2.3)."""
-    raws = {scn: xr.open_zarr(out_dir / f"{scn}.zarr", mask_and_scale=False) for scn in SCENARIOS}
-    ref = raws["historical"]
-    for scn, ds in raws.items():
-        assert set(ds.data_vars) == set(VARIABLES), scn
+    """Switching store never hits a missing variable or a different decoding (tech_stack.md §2.3)."""
+    raws = {(cpl, scn): xr.open_zarr(out_dir / cpl / f"{scn}.zarr", mask_and_scale=False) for cpl, scn in STORES}
+    ref = raws[("uncoupled", "historical")]
+    for key, ds in raws.items():
+        assert set(ds.data_vars) == set(VARIABLES), key
         for var in VARIABLES:
-            assert ds[var].dims == ref[var].dims and ds[var].shape == ref[var].shape, (scn, var)
+            assert ds[var].dims == ref[var].dims and ds[var].shape == ref[var].shape, (key, var)
             for k in ("scale_factor", "add_offset", "units", "long_name"):
-                assert ds[var].attrs[k] == ref[var].attrs[k], (scn, var, k)
+                assert ds[var].attrs[k] == ref[var].attrs[k], (key, var, k)
 
 
 def test_scenarios_differ_and_warm(stores):
-    """Every scenario holds its own data, and late-century SSP5-8.5 is warmer than historical."""
-    t = {scn: float(ds.mean_T2.mean()) for scn, ds in stores.items()}
+    """Every store holds its own data, and late-century SSP5-8.5 is warmer than historical."""
+    t = {key: float(ds.mean_T2.mean()) for key, ds in stores.items()}
     assert len(set(t.values())) == len(t)
-    assert t["ssp585_late"] > t["historical"] + 2
+    assert t["uncoupled/ssp585_late"] > t["uncoupled/historical"] + 2
+
+
+def test_offline_differs_from_uncoupled(stores):
+    """Offline coupling changes the lake surface; the drainage basins are the same."""
+    a, b = stores["uncoupled/historical"], stores["offline/historical"]
+    assert not np.allclose(a.TLAKE_sfc_mean.values, b.TLAKE_sfc_mean.values, equal_nan=True)
+    assert np.array_equal(a.lake_basin.values, b.lake_basin.values, equal_nan=True)
