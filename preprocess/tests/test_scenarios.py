@@ -1,9 +1,12 @@
 """Stores: one per (coupling, scenario), labeled correctly, built from the right files, interchangeable for the frontend."""
 
+import json
+
 import numpy as np
+import pytest
 import xarray as xr
 
-from build_stores import SCENARIOS, STORES, VARIABLES, source_path
+from build_stores import PINNED, SCENARIOS, STORES, VARIABLES, source_path
 
 
 def test_source_files_match_scenario():
@@ -45,8 +48,17 @@ def test_scenarios_differ_and_warm(stores):
     assert t["uncoupled/ssp585_late"] > t["uncoupled/historical"] + 2
 
 
-def test_offline_differs_from_uncoupled(stores):
-    """Offline coupling changes the lake surface; the drainage basins are the same."""
-    a, b = stores["uncoupled/historical"], stores["offline/historical"]
+@pytest.mark.parametrize("cpl", ["offline", "glsea"])
+def test_coupled_differs_from_uncoupled(stores, cpl):
+    """A coupled lake model changes the lake surface; the drainage basins are the same."""
+    a, b = stores["uncoupled/historical"], stores[f"{cpl}/historical"]
     assert not np.allclose(a.TLAKE_sfc_mean.values, b.TLAKE_sfc_mean.values, equal_nan=True)
     assert np.array_equal(a.lake_basin.values, b.lake_basin.values, equal_nan=True)
+
+
+def test_pinned_encoding_is_used(raw):
+    """A rebuild reuses the published version's int16 encoding, so its existing chunks don't change."""
+    if not PINNED.exists():
+        pytest.skip("no pinned encoding for this version")
+    for var, (scale, offset) in json.loads(PINNED.read_text()).items():
+        assert (raw[var].attrs["scale_factor"], raw[var].attrs["add_offset"]) == (scale, offset), var

@@ -19,6 +19,10 @@ from pyproj import Transformer
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT.parent / "data"
 VERSION = "v2"
+# int16 scale/offset per variable of the published VERSION. When present, a rebuild reuses it (so existing chunks
+# don't change and stores can be added under the same version) and clips values it can't encode. Bump VERSION and
+# delete the pin to recompute the encoding from all stores.
+PINNED = ROOT / f"encoding_{VERSION}.json"
 SCENARIOS = {
     "historical": {"label": "Historical", "years": "2005–2014"},
     "ssp245_mid": {"label": "SSP2-4.5 mid-century", "ssp": "ssp245", "ssp_label": "SSP2-4.5",
@@ -41,7 +45,8 @@ COUPLINGS = {
                 "info": "FVCOM 3-D Lake Model forced by Uncoupled WRF used as Lake Surface Conditions",
                 "sources": {"historical": "historical_offline_2005-2015"}},
     "glsea": {"label": "GLSEA Coupled",
-              "info": "FVCOM Output Bias-Corrected towards GLSEA used as Lake Surface Conditions", "sources": {}},
+              "info": "FVCOM Output Bias-Corrected towards GLSEA used as Lake Surface Conditions",
+              "sources": {"historical": "historical_glsea_2005-2015"}},
     "online": {"label": "Online Coupling",
                "info": "WRF and FVCOM 3-D Lake Model Dynamically Coupled with hourly surface coupling", "sources": {}},
 }
@@ -301,8 +306,17 @@ def build(out_dir):
         key = f"{cpl}/{scn}"
         sources[key] = load_source(cpl, scn)
         stores[key], bounds = regrid(sources[key])  # same native grid in every file, so same bounds
+    encoding = {v: encoding_for([ds[v] for ds in stores.values()], VARIABLES[v]) for v in VARIABLES}
+    if PINNED.exists():  # reuse the published version's encoding so its existing chunks stay byte-identical
+        for v, (scale, offset) in json.loads(PINNED.read_text()).items():
+            encoding[v].update(scale_factor=scale, add_offset=offset)
+            lo, hi = offset + (FILL + 1) * scale, offset - (FILL + 1) * scale
+            for key, ds in stores.items():
+                n = int(((ds[v] < lo) | (ds[v] > hi)).sum())
+                if n:
+                    print(f"clipped {n} cells of {key} {v} to the pinned encoding's [{lo:.4g}, {hi:.4g}]")
+                    ds[v] = ds[v].clip(lo, hi)
     fields = {v: [ds[v] for ds in stores.values()] for v in VARIABLES}
-    encoding = {v: encoding_for(das, VARIABLES[v]) for v, das in fields.items()}
     for (cpl, scn), ds in zip(STORES, stores.values()):
         for v, meta in VARIABLES.items():
             ds[v].attrs = {"units": meta["units"], "long_name": meta["long_name"]}

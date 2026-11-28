@@ -34,7 +34,7 @@ def test_couplings(catalog):
     assert all(c["label"] and c["info"] for c in catalog["couplings"].values())
     for scn in catalog["scenarios"].values():
         assert set(scn["stores"]) <= set(catalog["couplings"])
-    assert set(catalog["scenarios"]["historical"]["stores"]) == {"uncoupled", "offline"}
+    assert set(catalog["scenarios"]["historical"]["stores"]) == {"uncoupled", "offline", "glsea"}
 
 
 def test_variables_exist_in_every_store(catalog, out_dir):

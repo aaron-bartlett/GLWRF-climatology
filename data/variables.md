@@ -19,8 +19,9 @@ Every store is one (coupling method, scenario) pair. The file suffix after `stat
 | `uncoupled/ssp245_mid`, `uncoupled/ssp245_late` | `ssp245_2045-2055`, `ssp245_2085-2095` | `ssp245` |
 | `uncoupled/ssp585_mid`, `uncoupled/ssp585_late` | `ssp585_2045-2055`, `ssp585_2085-2095` | `ssp585` |
 | `offline/historical` | `historical_offline_2005-2015` | `historical_offline` |
+| `glsea/historical` | `historical_glsea_2005-2015` | `historical_glsea` |
 
-GLSEA Coupled and Online Coupling have no files yet. Not used: `stats_extreme_temperature_*` and `stats_6hextreme_temperature_*` (none of their variables are in the catalog).
+Online Coupling has no files yet. Not used: `stats_extreme_temperature_*` and `stats_6hextreme_temperature_*` (none of their variables are in the catalog).
 
 ## Snowfall
 | Label | File | Variable | Dims | Units | Range |
@@ -95,7 +96,7 @@ The `month` coordinate runs 1–12 in both the `monthly` and `precip` files.
 - **The `lake` file has `month` first** (the others have it last) and a size-1 `stat` dim on its 2D fields, which preprocessing squeezes out. Its `XLAT`/`XLONG` match `monthly` (checked by `tests/test_lakes.py`).
 - **`lake_basin` is a string variable.** Preprocessing stores it as int16 codes 1–5 (Superior, Michigan, Huron, Erie, Ontario; `NONE` becomes fill) with scale 1 and offset 0. The catalog carries the names, one color each, and a label position per basin (the mean lon/lat of its native cells).
 - **Lake fields are regridded nearest-neighbour**, masked to the native domain. Bilinear would turn every lake cell next to land into NaN.
-- **Six stores exist** (five Uncoupled scenarios, Offline Historical), and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys, with a `_<coupling>` suffix for coupled files (`historical_offline`).
+- **Seven stores exist** (five Uncoupled scenarios, Offline Historical, GLSEA Historical), and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys, with a `_<coupling>` suffix for coupled files (`historical_offline`).
 - **The build also computes difference fields:** `diff_range` (symmetric, from the 98th percentile of |B − A| over every pair of stores) and `diff_colormap` (a diverging d3 scheme) per non-categorical variable.
 
 ## Data anomalies (report to the data producer)
@@ -108,4 +109,6 @@ These are built as-is. NaN cells show as "no data", and display ranges (2nd–98
 - **Precipitation has a heavy tail in ssp585 2085–2094.** `max_precip_1day`/`5day`/`10day` reach 767/1,017/1,130 mm there. `mo_daily_precip` reaches 57 mm/day (historical max 11) and `mo_daily_precip_p95` reaches 273 mm/day, with maxima on the domain edge. There are 2,145 cell-months above 20 mm/day, compared with none in historical.
 - **Offline `TLAKE_sfc_mean` has 11 cells at exactly 253.3 K (−19.85 °C)**, and the minimum of p95/p99 is that same value. This looks like a fill or clamp value.
 - **Offline `lake_ice_days` peaks at 127.8 days**, against 256.5 for Uncoupled.
+- **GLSEA (added 2026-11-27) shows the same lake floor as Offline:** in the cropped grid `TLAKE_sfc_mean`/`p95`/`p99` bottom out at exactly −18.70 °C (12 cells for p95/p99), the same value as Offline. GLSEA `lake_ice_days` peaks at 118 days (Uncoupled 244 in the cropped grid). Its atmosphere fields are close to Offline's, and `lake_basin` is identical to Uncoupled.
+- **GLSEA was added under v2 with v2's pinned int16 encoding, which clips 8 cells:** 7 cells of `max_precip_10day` (true minimum 76.4 mm, clipped to 82.3 mm) and 1 cell of `max_precip_5day` (59.9 → 60.4 mm). Everything else is exact within quantization.
 - **The re-processed lake files (2026-11-24) revise `lake_basin` in 48 cells**, mostly `NONE` becoming a basin (27 Erie, 9 Huron, 6 Michigan, 4 Ontario, one Huron↔Michigan swap). Every numeric lake field is unchanged.

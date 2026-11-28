@@ -81,7 +81,7 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
    - Crop `BORDER` = 7 cells from every edge (to 131×160) before regridding. The WRF lateral boundary zone holds erroneous values that also stretched the display ranges.
    - Dimension names differ between files (`south_north`/`west_east` vs `lat`/`lon`). Rename them to common names, and transpose `month` (the last dim in the source) to come first.
    - Keep only the variables listed in `data/variables.md`. Convert units to display units (K → °C for T2), and cast to float64 so int16 encoding rounds exactly.
-2. **Group by coupling method and scenario.** Each (coupling, scenario) pair with source files becomes one store (see 3.1), merging its snowfall, precipitation, monthly-mean and lake-surface files. Six stores exist today:
+2. **Group by coupling method and scenario.** Each (coupling, scenario) pair with source files becomes one store (see 3.1), merging its snowfall, precipitation, monthly-mean and lake-surface files. Seven stores exist today:
    | Store | Source files | Years |
    |---|---|---|
    | `uncoupled/historical` | `*_historical_2005-2015.nc` | 2005–2014 |
@@ -90,8 +90,9 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
    | `uncoupled/ssp585_mid` | `*_ssp585_2045-2055.nc` | 2045–2054 |
    | `uncoupled/ssp585_late` | `*_ssp585_2085-2095.nc` | 2085–2094 |
    | `offline/historical` | `*_historical_offline_2005-2015.nc` | 2005–2014 |
+   | `glsea/historical` | `*_historical_glsea_2005-2015.nc` | 2005–2014 |
 
-   The coupling methods are Uncoupled (WRF's native 1-D lake model), Offline Coupled, GLSEA Coupled and Online Coupling. GLSEA and Online have no files yet. Coupled files carry a `scenario` attribute with a `_<coupling>` suffix (`historical_offline`). The `stats_*extreme_temperature_*` files aren't used.
+   The coupling methods are Uncoupled (WRF's native 1-D lake model), Offline Coupled, GLSEA Coupled and Online Coupling. Online has no files yet. Coupled files carry a `scenario` attribute with a `_<coupling>` suffix (`historical_offline`, `historical_glsea`). The `stats_*extreme_temperature_*` files aren't used.
    - Variables with a month dimension are stored as `(month, y, x)`. Variables without one are stored as `(y, x)`.
    - Every store must contain the same variables, so switching scenario or coupling never hits a missing variable.
 3. **Regrid to a regular Web Mercator (EPSG:3857) grid.**
@@ -101,7 +102,7 @@ This document defines the architecture and tech stack for the GL-WRF climate dat
    - Store 1D `x`/`y` coordinates (meters, EPSG:3857), and record the lon/lat **bounds** of the grid in attributes for the frontend.
    - Order rows **north to south** (`y` descending), so row 0 maps directly to the top of the image.
 4. **Quantize.** Store values as `int16` with CF `scale_factor`/`add_offset`:
-   - Choose `scale_factor` and `add_offset` per variable from its min/max **across all stores** (identical in every store), so the full range fits in int16 with precision better than the display needs (for example, 0.01 °C).
+   - Choose `scale_factor` and `add_offset` per variable from its min/max **across all stores** (identical in every store; once a version is published it is pinned in `preprocess/encoding_<version>.json`, see §4), so the full range fits in int16 with precision better than the display needs (for example, 0.01 °C).
    - `_FillValue = -32768` for missing or land-masked cells.
    - This halves the size compared with float32 and makes compression much more effective.
    - Avoid float16, because `Float16Array` browser support is still recent and uneven.
@@ -142,6 +143,7 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
     uncoupled/ssp585_mid.zarr/
     uncoupled/ssp585_late.zarr/
     offline/historical.zarr/
+    glsea/historical.zarr/     ← added 2026-11-27 under v2 with the pinned encoding (see §4)
   v1/                          ← previous layout (one store per scenario), kept until it's deleted by hand
 ```
 - **One store per (coupling method, scenario).** Changing either switches the store URL.
@@ -165,7 +167,7 @@ The frontend fetches this first and builds all controls from it. Nothing about v
   },
   "scenarios": {
     "historical":  { "label": "Historical", "years": "2005–2014",
-                     "stores": { "uncoupled": "v2/uncoupled/historical.zarr", "offline": "v2/offline/historical.zarr" } },
+                     "stores": { "uncoupled": "v2/uncoupled/historical.zarr", "offline": "v2/offline/historical.zarr", "glsea": "v2/glsea/historical.zarr" } },
     "ssp245_mid":  { "label": "SSP2-4.5 mid-century", "ssp": "ssp245", "period": "midcentury", "years": "2045–2054",
                      "stores": { "uncoupled": "v2/uncoupled/ssp245_mid.zarr" } },
     "…": {}
@@ -189,7 +191,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
 
 ## 4. Data storage layer (Cloudflare R2)
 
-**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand.
+**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand. **Pinned encoding:** `preprocess/encoding_v2.json` holds v2's int16 `scale_factor`/`add_offset` per variable. While it exists, `build_stores.py` reuses it instead of recomputing the encoding, so a new store (such as GLSEA Historical, added 2026-11-27) can join v2 without changing any existing chunk; values outside the pinned encodable range are clipped and the build prints how many. Only `catalog.json` (ranges, `stores`) and the new store's files change, and the deployed site picks them up within the 5-minute cache. A new variable, or data that would need heavy clipping, means a new version: bump `VERSION` and drop the pin.
 
 **Function:** public object storage that serves Zarr chunks and `catalog.json` to the browser over HTTPS, supporting range requests and CORS.
 
