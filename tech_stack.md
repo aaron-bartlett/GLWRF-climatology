@@ -142,8 +142,8 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
     uncoupled/ssp245_late.zarr/
     uncoupled/ssp585_mid.zarr/
     uncoupled/ssp585_late.zarr/
-    offline/historical.zarr/
-    glsea/historical.zarr/     ← added 2026-11-27 under v2 with the pinned encoding (see §4)
+    offline/historical.zarr/   ← rebuilt in place 2026-12-09 from re-issued source files (pinned encoding)
+    glsea/historical.zarr/     ← added 2026-11-27 under v2 with the pinned encoding (see §4); rebuilt in place 2026-12-09
   v1/                          ← previous layout (one store per scenario), kept until it's deleted by hand
 ```
 - **One store per (coupling method, scenario).** Changing either switches the store URL.
@@ -191,7 +191,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
 
 ## 4. Data storage layer (Cloudflare R2)
 
-**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand. **Pinned encoding:** `preprocess/encoding_v2.json` holds v2's int16 `scale_factor`/`add_offset` per variable. While it exists, `build_stores.py` reuses it instead of recomputing the encoding, so a new store (such as GLSEA Historical, added 2026-11-27) can join v2 without changing any existing chunk; values outside the pinned encodable range are clipped and the build prints how many. Only `catalog.json` (ranges, `stores`) and the new store's files change, and the deployed site picks them up within the 5-minute cache. A new variable, or data that would need heavy clipping, means a new version: bump `VERSION` and drop the pin.
+**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand. **Pinned encoding:** `preprocess/encoding_v2.json` holds v2's int16 `scale_factor`/`add_offset` per variable. While it exists, `build_stores.py` reuses it instead of recomputing the encoding, so a new store (such as GLSEA Historical, added 2026-11-27) can join v2 without changing any existing chunk; values outside the pinned encodable range are clipped and the build prints how many. Only `catalog.json` (ranges, `stores`) and the new store's files change, and the deployed site picks them up within the 5-minute cache. A new variable, or data that would need heavy clipping, means a new version: bump `VERSION` and drop the pin. *Exception (2026-12-09, user's call):* the re-issued Offline and GLSEA historical files were rebuilt in place under v2 (Uncoupled chunks byte-identical, 141 `snow_cover_days` cells clipped). Because chunks are served `immutable`, returning visitors may see the old chunks for those two stores until their cache expires.
 
 **Function:** public object storage that serves Zarr chunks and `catalog.json` to the browser over HTTPS, supporting range requests and CORS.
 
