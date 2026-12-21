@@ -15,7 +15,7 @@ Every store is one (coupling method, scenario) pair. The file suffix after `stat
 
 | Store | Suffix | `scenario` attribute |
 |---|---|---|
-| `uncoupled/historical` | `historical_2005-2015` | `historical` |
+| `uncoupled/historical` | `historical_rerun_2005-2015` (since v3; v2 used `historical_2005-2015`) | `historical_rerun` |
 | `uncoupled/ssp245_mid`, `uncoupled/ssp245_late` | `ssp245_2045-2055`, `ssp245_2085-2095` | `ssp245` |
 | `uncoupled/ssp585_mid`, `uncoupled/ssp585_late` | `ssp585_2045-2055`, `ssp585_2085-2095` | `ssp585` |
 | `offline/historical` | `historical_offline_2005-2015` | `historical_offline` |
@@ -96,7 +96,7 @@ The `month` coordinate runs 1–12 in both the `monthly` and `precip` files.
 - **The `lake` file has `month` first** (the others have it last) and a size-1 `stat` dim on its 2D fields, which preprocessing squeezes out. Its `XLAT`/`XLONG` match `monthly` (checked by `tests/test_lakes.py`).
 - **`lake_basin` is a string variable.** Preprocessing stores it as int16 codes 1–5 (Superior, Michigan, Huron, Erie, Ontario; `NONE` becomes fill) with scale 1 and offset 0. The catalog carries the names, one color each, and a label position per basin (the mean lon/lat of its native cells).
 - **Lake fields are regridded nearest-neighbour**, masked to the native domain. Bilinear would turn every lake cell next to land into NaN.
-- **Seven stores exist** (five Uncoupled scenarios, Offline Historical, GLSEA Historical), and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys, with a `_<coupling>` suffix for coupled files (`historical_offline`).
+- **Seven stores exist** (five Uncoupled scenarios, Offline Historical, GLSEA Historical), and every file (including `monthly`) has `scenario`, `start_year` and `end_year` attributes. `preprocess/tests/test_scenarios.py` checks them against the scenario keys, with a `_<coupling>` suffix for coupled files (`historical_offline`) and a `_rerun` suffix for re-run files (`historical_rerun`).
 - **The build also computes difference fields:** `diff_range` (symmetric, from the 98th percentile of |B − A| over every pair of stores) and `diff_colormap` (a diverging d3 scheme) per non-categorical variable.
 
 ## Data anomalies (report to the data producer)
@@ -104,7 +104,7 @@ These are built as-is. NaN cells show as "no data", and display ranges (2nd–98
 - **`snow_cover_days` is NaN in a rectangular block** (rows 0–72, cols 0–86, ~6,350 cells, about 38–45°N, 94–84°W) in **ssp245 2085–2094** and **ssp585 2045–2054** only. This looks like a missing processing tile.
 - **`snow_cover_days` reaches 365.2 days/year** in a few historical cells (99.9th percentile is 161). In the future scenarios the maximum is 134–175.
 - **`yr_days_snowfall_1cm` spikes to 168–242 days/year** at the NE domain edge in all future scenarios (historical max 108, 99th percentile ~100–120). This is likely a lateral-boundary artifact.
-- **`TLAKE_sfc_mean` reaches 251.6 K (−21.6 °C)** in historical, and about 27% of valid lake cell-months are below 0 °C. Under ice cover the top layer seems to follow the ice or snow temperature.
+- **`TLAKE_sfc_mean` reached 251.6 K (−21.6 °C)** in the original Uncoupled historical run (v2), with about 27% of valid lake cell-months below 0 °C. The re-run file (v3) floors top-layer `T_LAKE3D` at 273.15 K (`tlake_min_K` attribute), so Uncoupled historical lake temperatures are now ≥ 0 °C; the Uncoupled future scenarios still carry the sub-zero values.
 - **"Winter" is Nov–Mar** for `winter_daily_snowfall*` in the producer's documentation, but the site labels say Nov–Apr. Unresolved; the labels are unchanged.
 - **Precipitation has a heavy tail in ssp585 2085–2094.** `max_precip_1day`/`5day`/`10day` reach 767/1,017/1,130 mm there. `mo_daily_precip` reaches 57 mm/day (historical max 11) and `mo_daily_precip_p95` reaches 273 mm/day, with maxima on the domain edge. There are 2,145 cell-months above 20 mm/day, compared with none in historical.
 - **Offline and GLSEA historical files were re-issued (rebuilt in place under v2 on 2026-12-09).** The old lake-temperature floor (Offline 253.3 K, both at −18.70 °C in the cropped grid) is gone: `TLAKE_sfc_mean` now bottoms out near −1.7 °C (Offline) and −3.2 °C (GLSEA). `lake_ice_days` now peaks at 236 (Offline) and 224 (GLSEA) days, against 244 for Uncoupled in the cropped grid (it was 128/118 before). Both still have `lake_basin` identical to Uncoupled, and their atmosphere fields stay close to Uncoupled.

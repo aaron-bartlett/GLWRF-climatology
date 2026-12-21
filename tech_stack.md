@@ -130,9 +130,9 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
 ### 3.1 Store layout (in R2)
 ```
 <bucket-root>/
-  v2/                          ← dataset version prefix (bump on breaking changes, for cache-busting)
+  v3/                          ← dataset version prefix (bump on breaking changes, for cache-busting)
     catalog.json
-    uncoupled/historical.zarr/
+    uncoupled/historical.zarr/ ← rebuilt 2026-12-21 from the re-run Uncoupled historical files (`historical_rerun_2005-2015`)
       .zmetadata               ← consolidated metadata
       mean_T2/  .zarray .zattrs 0.0.0 1.0.0 … 11.0.0   ← (month, y, x): T2, D2, monthly precip
       snow_cover_days/  .zarray .zattrs 0.0            ← (y, x): snowfall, precip days
@@ -142,9 +142,10 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
     uncoupled/ssp245_late.zarr/
     uncoupled/ssp585_mid.zarr/
     uncoupled/ssp585_late.zarr/
-    offline/historical.zarr/   ← rebuilt in place 2026-12-09 from re-issued source files (pinned encoding)
-    glsea/historical.zarr/     ← added 2026-11-27 under v2 with the pinned encoding (see §4); rebuilt in place 2026-12-09
-  v1/                          ← previous layout (one store per scenario), kept until it's deleted by hand
+    offline/historical.zarr/
+    glsea/historical.zarr/
+  v2/                          ← previous version (original Uncoupled historical run), kept until it's deleted by hand
+  v1/                          ← pre-coupling layout (one store per scenario), kept until it's deleted by hand
 ```
 - **One store per (coupling method, scenario).** Changing either switches the store URL.
 - **Variables are arrays inside each store**, named by their source variable names, and share the `x`/`y` (and `month`) coordinates. All stores have the same variables, shapes and encodings.
@@ -155,7 +156,7 @@ If grids become large (more than about 2000×2000), build zoom-level pyramids, f
 The frontend fetches this first and builds all controls from it. Nothing about variables, months or scenarios is hard-coded in the UI.
 ```json
 {
-  "version": "v2",
+  "version": "v3",
   "dataset": "GL-WRF regional simulation · 131×160 cropped grid · 10-year climatologies",
   "bounds": { "west": -93.5, "south": 40.0, "east": -74.0, "north": 50.5 },
   "grid": { "crs": "EPSG:3857", "width": 600, "height": 450 },
@@ -167,9 +168,9 @@ The frontend fetches this first and builds all controls from it. Nothing about v
   },
   "scenarios": {
     "historical":  { "label": "Historical", "years": "2005–2014",
-                     "stores": { "uncoupled": "v2/uncoupled/historical.zarr", "offline": "v2/offline/historical.zarr", "glsea": "v2/glsea/historical.zarr" } },
+                     "stores": { "uncoupled": "v3/uncoupled/historical.zarr", "offline": "v3/offline/historical.zarr", "glsea": "v3/glsea/historical.zarr" } },
     "ssp245_mid":  { "label": "SSP2-4.5 mid-century", "ssp": "ssp245", "period": "midcentury", "years": "2045–2054",
-                     "stores": { "uncoupled": "v2/uncoupled/ssp245_mid.zarr" } },
+                     "stores": { "uncoupled": "v3/uncoupled/ssp245_mid.zarr" } },
     "…": {}
   },
   "months": ["January", "February", "…", "December"],
@@ -191,7 +192,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
 
 ## 4. Data storage layer (Cloudflare R2)
 
-**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v2/` path in `src/data/catalog.ts`). The current version is `v2`; `v1` (the pre-coupling layout) stays in the bucket until deleted by hand. **Pinned encoding:** `preprocess/encoding_v2.json` holds v2's int16 `scale_factor`/`add_offset` per variable. While it exists, `build_stores.py` reuses it instead of recomputing the encoding, so a new store (such as GLSEA Historical, added 2026-11-27) can join v2 without changing any existing chunk; values outside the pinned encodable range are clipped and the build prints how many. Only `catalog.json` (ranges, `stores`) and the new store's files change, and the deployed site picks them up within the 5-minute cache. A new variable, or data that would need heavy clipping, means a new version: bump `VERSION` and drop the pin. *Exception (2026-12-09, user's call):* the re-issued Offline and GLSEA historical files were rebuilt in place under v2 (Uncoupled chunks byte-identical, 141 `snow_cover_days` cells clipped). Because chunks are served `immutable`, returning visitors may see the old chunks for those two stores until their cache expires.
+**As deployed** (step-by-step in [DEPLOY.md](DEPLOY.md)): bucket `gl-wrf-data`, public through its r2.dev URL, CORS from `preprocess/r2-cors.json`, uploads with `preprocess/upload.sh` (rclone remote `r2`; chunks immutable, catalog and Zarr metadata 5 min). Data changes after launch go under a new version prefix (`VERSION` in `build_stores.py` and the `/v3/` path in `src/data/catalog.ts`). The current version is `v3` (2026-12-21: Uncoupled historical rebuilt from the re-run source files, encoding recomputed from all stores); `v2` and `v1` (the pre-coupling layout) stay in the bucket until deleted by hand. **Pinned encoding:** `preprocess/encoding_v3.json` holds v3's int16 `scale_factor`/`add_offset` per variable. While it exists, `build_stores.py` reuses it instead of recomputing the encoding, so a new store (such as GLSEA Historical, added 2026-11-27) can join v2 without changing any existing chunk; values outside the pinned encodable range are clipped and the build prints how many. Only `catalog.json` (ranges, `stores`) and the new store's files change, and the deployed site picks them up within the 5-minute cache. A new variable, or data that would need heavy clipping, means a new version: bump `VERSION` and drop the pin. *Exception (2026-12-09, user's call):* the re-issued Offline and GLSEA historical files were rebuilt in place under v2 (Uncoupled chunks byte-identical, 141 `snow_cover_days` cells clipped). Because chunks are served `immutable`, returning visitors may see the old chunks for those two stores until their cache expires.
 
 **Function:** public object storage that serves Zarr chunks and `catalog.json` to the browser over HTTPS, supporting range requests and CORS.
 
@@ -225,7 +226,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
    - `catalog.json` and `.zmetadata`: `Cache-Control: public, max-age=300`, so updates propagate quickly
 5. **Upload** with `rclone` (remote type `s3`, provider `Cloudflare`, endpoint `https://<account_id>.r2.cloudflarestorage.com`):
    ```bash
-   rclone sync preprocess/out/v2 r2:gl-wrf-data/v2 --header-upload "Cache-Control: public, max-age=31536000, immutable" --progress
+   rclone sync preprocess/out/v3 r2:gl-wrf-data/v3 --header-upload "Cache-Control: public, max-age=31536000, immutable" --progress
    ```
    Upload `catalog.json` separately, with the shorter cache header.
 6. **Secrets.** R2 access keys are used **only** on the developer machine for uploads. They are never committed and never shipped to the frontend. The frontend only does anonymous public GETs.
@@ -244,7 +245,7 @@ The scenario control's layout (historical left of a 2×2 grid) is built from the
 ```ts
 import * as zarr from "zarrita";
 
-const store = await zarr.withConsolidated(new zarr.FetchStore(`${DATA_BASE_URL}/v2/uncoupled/ssp245_mid.zarr`));
+const store = await zarr.withConsolidated(new zarr.FetchStore(`${DATA_BASE_URL}/v3/uncoupled/ssp245_mid.zarr`));
 const group = await zarr.open(store, { kind: "group" });
 const arr = await zarr.open(group.resolve("mean_T2"), { kind: "array" });
 

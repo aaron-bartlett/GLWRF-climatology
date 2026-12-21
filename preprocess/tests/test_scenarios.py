@@ -6,14 +6,18 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from build_stores import PINNED, SCENARIOS, STORES, VARIABLES, source_path
+from build_stores import COUPLINGS, PINNED, SCENARIOS, STORES, VARIABLES, source_path
 
 
 def test_source_files_match_scenario():
-    """Each store's source files declare its scenario (+ coupling suffix) and first year (guards against swapped files)."""
+    """Each store's source files declare its scenario (+ coupling suffix) and first year (guards against swapped files).
+
+    A re-run (file suffix `<scenario>_rerun_<years>`) is tagged `<scenario>_rerun` by the producer."""
     for cpl, scn in STORES:
         meta = SCENARIOS[scn]
         expected = meta.get("ssp", "historical") + ("" if cpl == "uncoupled" else f"_{cpl}")
+        if "_rerun_" in COUPLINGS[cpl]["sources"][scn]:
+            expected += "_rerun"
         for kind in {v["kind"] for v in VARIABLES.values()}:
             attrs = xr.open_dataset(source_path(kind, cpl, scn), drop_variables=["lat", "lon"]).attrs
             assert attrs["scenario"] == expected, (cpl, scn, kind)

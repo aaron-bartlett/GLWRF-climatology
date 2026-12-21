@@ -3,7 +3,7 @@
 # Usage: preprocess/upload.sh [rclone-remote] [bucket]      (defaults: r2 gl-wrf-data)
 #
 # Chunks are cached for a year (immutable): after the site is public, change data only under a new
-# version prefix (VERSION in build_stores.py and the /vN/ path in src/data/catalog.ts; currently v2). Metadata and catalog.json
+# version prefix (VERSION in build_stores.py and the /vN/ path in src/data/catalog.ts; currently v3). Metadata and catalog.json
 # get a 5-minute cache so a re-upload shows up quickly.
 set -euo pipefail
 

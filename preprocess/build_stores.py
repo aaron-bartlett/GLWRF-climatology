@@ -18,7 +18,7 @@ from pyproj import Transformer
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT.parent / "data"
-VERSION = "v2"
+VERSION = "v3"
 # int16 scale/offset per variable of the published VERSION. When present, a rebuild reuses it (so existing chunks
 # don't change and stores can be added under the same version) and clips values it can't encode. Bump VERSION and
 # delete the pin to recompute the encoding from all stores.
@@ -38,7 +38,7 @@ SCENARIOS = {
 # One store per (coupling, scenario) pair listed here.
 COUPLINGS = {
     "uncoupled": {"label": "Uncoupled", "info": "WRF Native 1-D Lake Model Used",
-                  "sources": {"historical": "historical_2005-2015", "ssp245_mid": "ssp245_2045-2055",
+                  "sources": {"historical": "historical_rerun_2005-2015", "ssp245_mid": "ssp245_2045-2055",
                               "ssp245_late": "ssp245_2085-2095", "ssp585_mid": "ssp585_2045-2055",
                               "ssp585_late": "ssp585_2085-2095"}},
     "offline": {"label": "Offline Coupled",

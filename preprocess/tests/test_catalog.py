@@ -22,7 +22,7 @@ def test_grid_matches_store(catalog, raw):
 
 
 def test_every_store_exists(catalog, out_dir):
-    root = out_dir.parent  # store paths are relative to the bucket root, above v2/
+    root = out_dir.parent  # store paths are relative to the bucket root, above v3/
     paths = [p for scn in catalog["scenarios"].values() for p in scn["stores"].values()]
     assert len(paths) == len(build_stores.STORES)
     for path in paths:

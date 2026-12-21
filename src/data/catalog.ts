@@ -97,7 +97,7 @@ export function validateCatalog(c: Catalog): Catalog {
 }
 
 export async function fetchCatalog(): Promise<Catalog> {
-  const res = await fetch(`${DATA_BASE_URL}/v2/catalog.json`);
+  const res = await fetch(`${DATA_BASE_URL}/v3/catalog.json`);
   if (!res.ok) throw new Error(`catalog.json: HTTP ${res.status}`);
   return validateCatalog(await res.json());
 }
