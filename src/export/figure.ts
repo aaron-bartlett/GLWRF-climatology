@@ -18,7 +18,6 @@ export interface PanelSpec {
   range: [number, number];
   units: string;
   categories?: string[];
-  local: boolean; // drawn with a local range (noted under the colorbar)
 }
 
 export interface FigureSpec {
@@ -36,14 +35,16 @@ export interface FigureSpec {
 export function figureSpec(catalog: Catalog, sel: Selection, sources: Slice[], outlines: boolean): FigureSpec {
   const v = catalog.variables[sel.var];
   const local = sel.local && !v.categories;
+  // A custom range applies to what's on screen: the A/B maps, or in the Diffs Viewer the difference.
+  const custom = (!v.categories && sel.custom) || null;
   const month = v.month ? catalog.months[sel.m] : undefined;
   const name = (cpl: string, scn: string) =>
     `${catalog.couplings[cpl].label} · ${catalog.scenarios[scn].label}, ${catalog.scenarios[scn].years}`;
   const panel = (values: Float32Array, range: [number, number], title?: string): PanelSpec => ({
-    title, values, range, colormap: v.colormap, units: v.units, categories: v.categories, local,
+    title, values, range, colormap: v.colormap, units: v.units, categories: v.categories,
   });
   const values = sources.map((s) => s.values);
-  const range = (local && localRange(values)) || v.range; // A and B share one range, as on screen
+  const range = (sel.mode !== "diff" && custom) || (local && localRange(values)) || v.range; // A and B share one range, as on screen
   const tag = month ? `_${month.slice(0, 3).toLowerCase()}` : "";
   const base = {
     title: v.units ? `${v.label} (${v.units})` : v.label,
@@ -63,7 +64,7 @@ export function figureSpec(catalog: Catalog, sel: Selection, sources: Slice[], o
   const panels = [panel(values[0], range, name(sel.cpl, sel.scn)), panel(values[1], range, name(sel.cpl2, sel.scn2))];
   if (!v.categories) {
     const d = difference(values[0], values[1]);
-    const dRange = (local && symmetricRange([d])) || v.diff_range!;
+    const dRange = (sel.mode === "diff" && custom) || (local && symmetricRange([d])) || v.diff_range!;
     panels.push({ ...panel(d, dRange, "Difference (B − A)"), colormap: v.diff_colormap! });
   }
   return {
@@ -200,7 +201,7 @@ function drawColorbar(ctx: CanvasRenderingContext2D, p: PanelSpec, x: number, y:
   }
   ctx.stroke();
   ctx.font = `12px ${FONT}`;
-  ctx.fillText(p.local ? `${p.units} (local range)` : p.units, x + w / 2, y + 48);
+  ctx.fillText(p.units, x + w / 2, y + 48);
 }
 
 function drawLegend(ctx: CanvasRenderingContext2D, p: PanelSpec, cx: number, y: number) {

@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
 import { useDismiss } from "./useDismiss";
+import type { RangeMode } from "../state/urlState";
 
 interface Props {
   labels: boolean;
   onLabels: (v: boolean) => void;
   outlines: boolean;
   onOutlines: (v: boolean) => void;
-  local: boolean;
-  onLocal: (v: boolean) => void;
-  localDisabled: boolean; // categorical variables have no range to rescale
+  rangeMode: RangeMode;
+  onRangeMode: (v: RangeMode) => void;
+  rangeDisabled: boolean; // categorical variables have no range to rescale
   opacity: number; // 0–1
   onOpacity: (v: number) => void;
 }
@@ -19,8 +20,8 @@ const check = (
   </svg>
 );
 
-/** "Options" dropdown: map labels and lake outlines (checkboxes), global or local colormap (radios), overlay opacity. */
-export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, local, onLocal, localDisabled, opacity, onOpacity }: Props) {
+/** "Options" dropdown: map labels and lake outlines (checkboxes), global, local or custom colormap (radios), overlay opacity. */
+export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, rangeMode, onRangeMode, rangeDisabled, opacity, onOpacity }: Props) {
   const percent = Math.round(opacity * 100);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -34,8 +35,8 @@ export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, lo
       {label}
     </button>
   );
-  const pick = (v: boolean) => () => {
-    onLocal(v);
+  const pick = (v: RangeMode) => () => {
+    onRangeMode(v);
     setOpen(false);
   };
 
@@ -60,8 +61,9 @@ export default function OptionsMenu({ labels, onLabels, outlines, onOutlines, lo
           {item("menuitemcheckbox", "Map labels", labels, () => onLabels(!labels))}
           {item("menuitemcheckbox", "Lake outlines", outlines, () => onOutlines(!outlines))}
           <div className="menu-separator" role="separator" />
-          {item("menuitemradio", "Global colormap", !local || localDisabled, pick(false), localDisabled)}
-          {item("menuitemradio", "Local colormap", local && !localDisabled, pick(true), localDisabled)}
+          {item("menuitemradio", "Global colormap", rangeMode === "global" || rangeDisabled, pick("global"), rangeDisabled)}
+          {item("menuitemradio", "Local colormap", rangeMode === "local" && !rangeDisabled, pick("local"), rangeDisabled)}
+          {item("menuitemradio", "Custom colormap", rangeMode === "custom" && !rangeDisabled, pick("custom"), rangeDisabled)}
           <div className="menu-separator" role="separator" />
           <label className="menu-slider">
             <span className="menu-slider-label">

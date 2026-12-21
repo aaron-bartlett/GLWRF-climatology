@@ -17,7 +17,7 @@ const catalog = {
   },
 } as unknown as Catalog;
 
-const sel: Selection = { mode: "single", var: "mean_T2", m: 6, local: false, cpl: "uncoupled", scn: "historical", cpl2: "offline", scn2: "historical" };
+const sel: Selection = { mode: "single", var: "mean_T2", m: 6, local: false, custom: null, cpl: "uncoupled", scn: "historical", cpl2: "offline", scn2: "historical" };
 const slice = (values: number[]) => ({ values: Float32Array.from(values), width: 2, height: 2 });
 const sources = [slice([1, 2, 3, 4]), slice([2, 2, 5, 2])];
 
@@ -48,7 +48,14 @@ describe("figureSpec", () => {
     const f = figureSpec(catalog, { ...sel, mode: "split", local: true }, sources, false);
     expect(f.panels[0].range).toEqual(f.panels[1].range);
     expect(f.panels[2].range[0]).toBe(-f.panels[2].range[1]);
-    expect(f.panels.every((p) => p.local)).toBe(true);
+  });
+
+  it("custom: the A/B range in side by side, the difference range in the Diffs Viewer", () => {
+    const split = figureSpec(catalog, { ...sel, mode: "split", custom: [1, 2] }, sources, false);
+    expect(split.panels.map((p) => p.range)).toEqual([[1, 2], [1, 2], [-4, 4]]);
+    const diff = figureSpec(catalog, { ...sel, mode: "diff", custom: [-1, 3] }, sources, false);
+    expect(diff.panels[0].range).toEqual([0, 10]);
+    expect(diff.panels[2].range).toEqual([-1, 3]);
   });
 
   it("categorical: no units in the title, and no difference panel", () => {
@@ -56,6 +63,6 @@ describe("figureSpec", () => {
     expect(f.title).toBe("Basin");
     expect(f.subtitle).toBeUndefined();
     expect(f.panels).toHaveLength(2);
-    expect(f.panels[0].local).toBe(false);
+    expect(f.panels[0].range).toEqual(catalog.variables.basin.range);
   });
 });

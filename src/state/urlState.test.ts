@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Catalog } from "../data/catalog";
-import { parseSelection, serializeSelection, type Selection } from "./urlState";
+import { carryCustom, parseSelection, serializeSelection, type Selection } from "./urlState";
 
 const catalog = {
   couplings: { uncoupled: {}, offline: {}, glsea: {} },
@@ -11,7 +11,7 @@ const catalog = {
   },
   months: Array.from({ length: 12 }, (_, i) => `M${i}`),
   variables: {
-    mean_T2: { label: "", units: "", colormap: "", range: [0, 1], month: true },
+    mean_T2: { label: "", units: "", colormap: "", range: [-10, 40], diff_range: [-5, 5], month: true },
     snow_cover_days: { label: "", units: "", colormap: "", range: [0, 1], month: false },
     basin: { label: "", units: "", colormap: [""], range: [1, 1], month: false, categories: [""], centers: [[0, 0]] },
   },
@@ -19,7 +19,7 @@ const catalog = {
 } as unknown as Catalog;
 
 const base: Selection = {
-  mode: "single", var: "mean_T2", m: 0, local: false,
+  mode: "single", var: "mean_T2", m: 0, local: false, custom: null,
   cpl: "uncoupled", scn: "historical", cpl2: "uncoupled", scn2: "ssp245_mid",
 };
 
@@ -43,6 +43,13 @@ describe("parseSelection", () => {
     expect(parseSelection("?mode=split&scn=ssp245_mid&scn2=historical", catalog)).toMatchObject({
       mode: "split", scn: "ssp245_mid", scn2: "historical",
     });
+  });
+
+  it("reads a custom colormap range, ignoring an invalid one", () => {
+    expect(parseSelection("?cmap=custom&min=-2.5&max=30", catalog).custom).toEqual([-2.5, 30]);
+    for (const q of ["?cmap=custom&min=5&max=5", "?cmap=custom&min=6&max=5", "?cmap=custom&min=x&max=5", "?cmap=custom&max=5", "?min=0&max=5"]) {
+      expect(parseSelection(q, catalog).custom).toBeNull();
+    }
   });
 
   it("opens side by side for old links with scn2", () => {
@@ -82,11 +89,37 @@ describe("serializeSelection", () => {
   it("writes cmap only when set and not categorical", () => {
     expect(serializeSelection({ ...base, local: true }, catalog)).toBe("?var=mean_T2&scn=historical&m=0&cmap=local");
     expect(serializeSelection({ ...base, var: "basin", local: true }, catalog)).toBe("?var=basin&scn=historical");
+    expect(serializeSelection({ ...base, custom: [-2, 30] }, catalog)).toBe("?var=mean_T2&scn=historical&m=0&cmap=custom&min=-2&max=30");
+    expect(serializeSelection({ ...base, var: "basin", custom: [1, 2] }, catalog)).toBe("?var=basin&scn=historical");
   });
 
   it.each<Selection["mode"]>(["single", "split", "diff"])("round-trips %s", (mode) => {
     const sel = { ...base, mode, m: 11, local: true, scn: "ssp245_mid", cpl2: "offline", scn2: "historical" };
     const expected = mode === "single" ? { ...sel, cpl2: "uncoupled", scn2: "historical" } : sel;
     expect(parseSelection(serializeSelection(sel, catalog), catalog)).toEqual(expected);
+  });
+
+  it("round-trips a custom range", () => {
+    const sel = { ...base, custom: [-0.5, 12.25] as [number, number] };
+    expect(parseSelection(serializeSelection(sel, catalog), catalog)).toEqual(sel);
+  });
+});
+
+describe("carryCustom", () => {
+  const custom = { ...base, custom: [3, 4] as [number, number] };
+  it("keeps the range across month, scenario and side-by-side changes", () => {
+    for (const next of [{ ...custom, m: 5 }, { ...custom, scn: "ssp245_mid" }, { ...custom, mode: "split" as const }]) {
+      expect(carryCustom(catalog, custom, next)).toEqual(next);
+    }
+  });
+
+  it("restarts from the global range for a new variable or the difference", () => {
+    expect(carryCustom(catalog, custom, { ...custom, var: "snow_cover_days" }).custom).toEqual([0, 1]);
+    expect(carryCustom(catalog, custom, { ...custom, mode: "diff" }).custom).toEqual([-5, 5]);
+    expect(carryCustom(catalog, { ...custom, mode: "diff" }, { ...custom, mode: "split" }).custom).toEqual([-10, 40]);
+  });
+
+  it("leaves global and local selections alone", () => {
+    expect(carryCustom(catalog, base, { ...base, var: "snow_cover_days" })).toEqual({ ...base, var: "snow_cover_days" });
   });
 });

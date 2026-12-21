@@ -15,12 +15,12 @@ import Controls from "./components/Controls";
 import ComparePicker from "./components/ComparePicker";
 import Disclaimer from "./components/Disclaimer";
 import ModeTabs from "./components/ModeTabs";
-import { distinctB, parseSelection, serializeSelection, type Mode, type Selection } from "./state/urlState";
+import { carryCustom, distinctB, parseSelection, rangeMode, serializeSelection, type Mode, type Selection } from "./state/urlState";
 import "./index.css";
 
 interface View {
   key: string; // variable and mode the view was built for
-  range: [number, number]; // effective colormap range (catalog or local; symmetric for a difference)
+  range: [number, number]; // effective colormap range (catalog, local or custom; local is symmetric for a difference)
   sources: Slice[]; // A (and B) as loaded, for the export
   panes: { url: string; slice: Slice }[]; // left (and right) map; in the Diffs Viewer one pane holding B − A
 }
@@ -71,9 +71,10 @@ export default function App() {
       .then(async (sources) => {
         const shown = diff ? [{ ...sources[0], values: difference(sources[0].values, sources[1].values) }] : sources;
         const values = shown.map((s) => s.values);
-        // A local range pools both maps so they share one colorbar.
-        const local = sel.local && !variable.categories && (diff ? symmetricRange(values) : localRange(values));
-        const range = local || display.range;
+        // A custom or local range is shared by both maps (a local one pools them), so they share one colorbar.
+        const custom = !variable.categories && sel.custom;
+        const local = !custom && sel.local && !variable.categories && (diff ? symmetricRange(values) : localRange(values));
+        const range = custom || local || display.range;
         const urls = await Promise.all(shown.map((s) => sliceToImageUrl(s, display, range)));
         return { key: `${sel.var}/${sel.mode}`, range, sources, panes: shown.map((slice, i) => ({ slice, url: urls[i] })) };
       })
@@ -105,17 +106,21 @@ export default function App() {
   const split = sel.mode === "split";
   const compare = sel.mode !== "single";
   const panes = split ? ["main", "compare"] as const : ["main"] as const;
+  // A new variable or switching into/out of the difference restarts a custom range from the global one.
+  const update = (next: Selection) => setSel(carryCustom(catalog, sel, next));
   const picker = (side: "A" | "B") => (
     <ComparePicker
       catalog={catalog}
       side={side}
       cpl={side === "A" ? sel.cpl : sel.cpl2}
       scn={side === "A" ? sel.scn : sel.scn2}
-      onChange={({ cpl, scn }) => setSel(side === "A" ? { ...sel, cpl, scn } : { ...sel, cpl2: cpl, scn2: scn })}
+      onChange={({ cpl, scn }) => update(side === "A" ? { ...sel, cpl, scn } : { ...sel, cpl2: cpl, scn2: scn })}
     />
   );
-  const setMode = (mode: Mode) => setSel({ ...sel, mode, ...(mode === "single" ? {} : distinctB(catalog, sel)) });
+  const setMode = (mode: Mode) => update({ ...sel, mode, ...(mode === "single" ? {} : distinctB(catalog, sel)) });
   const current = view?.key === `${sel.var}/${sel.mode}` ? view : null;
+  const custom = !variable.categories && sel.custom;
+  const shownRange = custom || (current ? current.range : variable.range); // a typed range shows before the map redraws
   const exportPng = async () => {
     const spec = figureSpec(catalog, sel, current!.sources, outlines);
     const url = URL.createObjectURL(await renderFigure(spec));
@@ -128,11 +133,13 @@ export default function App() {
   const toolbar = (
     <MapToolbar
       variable={variable}
-      range={current ? current.range : variable.range}
+      range={shownRange}
       onExport={exportPng}
       exportDisabled={!current || loading || !!error}
-      local={sel.local}
-      onLocal={(local) => setSel({ ...sel, local })}
+      rangeMode={rangeMode(sel)}
+      // Custom starts from the range on screen, so choosing it changes nothing until an end is edited.
+      onRangeMode={(m) => setSel({ ...sel, local: m === "local", custom: m === "custom" ? sel.custom ?? shownRange : null })}
+      onRange={(range) => setSel({ ...sel, local: false, custom: range })}
       opacity={opacity}
       onOpacity={setOpacity}
       labels={labels}
@@ -148,7 +155,7 @@ export default function App() {
         <h1 className="nameplate">GL-WRF Climatology Explorer</h1>
         <ModeTabs mode={sel.mode} onChange={setMode} diffDisabled={!!variable.categories} />
         <Caption catalog={catalog} sel={sel} error={error} />
-        <Controls catalog={catalog} sel={sel} onChange={setSel} compare={compare} />
+        <Controls catalog={catalog} sel={sel} onChange={update} compare={compare} />
       </aside>
       <MapProvider>
         <main id="map" className={`map${split ? " is-split" : ""}`} aria-label="Map">
